@@ -49,15 +49,14 @@ def square_neighbours(L):
         raise ValueError("L must be greater than 1 to build a valid lattice")
 
     table = np.empty([L**2, 4], dtype=int)
-    i = 0
     for x in range(L):
         for y in range(L):
+            i = site_index(x, y, L)
             table[i] = [
                 site_index(x+1, y, L),
                 site_index(x-1, y, L),
                 site_index(x, y+1, L),
                 site_index(x, y-1, L)
             ]
-            i += 1
 
     return table
