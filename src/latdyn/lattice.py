@@ -11,6 +11,7 @@ Conventions
 
 import numpy as np
 
+
 def site_index(x, y, L):
     """Return the site index of (x, y), wrapping x and y periodically.
 
