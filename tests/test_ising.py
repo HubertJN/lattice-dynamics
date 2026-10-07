@@ -1,4 +1,4 @@
-"""Tests for latdyn.ising. Fill in each test; it fails until you do."""
+"""Tests for latdyn.ising."""
 
 import numpy as np
 
@@ -6,15 +6,18 @@ from latdyn import ising, lattice
 
 
 def test_delta_energy_matches_recompute():
-    """For a random L = 5 configuration, delta_energy_flip at every site equals
+    """For a random L x L configuration, delta_energy_flip at every site equals
     total_energy(after) - total_energy(before) to within 1e-12."""
-    rng = np.random.default_rng(0)
-    spins = rng.choice(np.array([-1, 1], dtype=np.int8), size=[5**2])
-    neighbours = lattice.square_neighbours(5)
+    L, J, h = 5, 1.0, 0.3
+    N = L * L
 
-    for site in range(len(spins)):
-        before = ising.total_energy(spins, neighbours, J=1, h=0.3)
-        delta_E = ising.delta_energy_flip(spins, neighbours, site, J=1, h=0.3)
+    rng = np.random.default_rng(0)
+    spins = rng.choice(np.array([-1, 1], dtype=np.int8), size=N)
+    neighbours = lattice.square_neighbours(L)
+
+    for site in range(N):
+        before = ising.total_energy(spins, neighbours, J, h)
+        delta_E = ising.delta_energy_flip(spins, neighbours, site, J, h)
         spins[site] = -spins[site]
-        after = ising.total_energy(spins, neighbours, J=1, h=0.3)
+        after = ising.total_energy(spins, neighbours, J, h)
         assert abs(delta_E - (after - before)) < 1e-12

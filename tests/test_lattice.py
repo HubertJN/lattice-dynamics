@@ -1,19 +1,22 @@
-"""Tests for latdyn.lattice. Fill in each test; it fails until you do."""
+"""Tests for latdyn.lattice."""
 
 from latdyn import lattice
 
 
 def test_neighbours_distinct():
-    """For L = 4, each site has 4 distinct neighbours, none of them itself."""
-    table = lattice.square_neighbours(4)
-    for i, neigbhours in enumerate(table):
-        for neighbour in neigbhours:
-            assert i != neighbour
+    """Each site of an L x L lattice has z distinct neighbours, none of them itself."""
+    L = 4
+    table = lattice.square_neighbours(L)
+    z = table.shape[1]
+    for i, neighbours in enumerate(table):
+        assert len(set(neighbours)) == z
+        assert i not in neighbours
 
 
 def test_neighbours_symmetric():
     """If j is a neighbour of i, then i is a neighbour of j."""
-    table = lattice.square_neighbours(4)
-    for i, neigbhours in enumerate(table):
-            for neighbour in neigbhours:
-                assert i in table[neighbour]
+    L = 4
+    table = lattice.square_neighbours(L)
+    for i, neighbours in enumerate(table):
+        for neighbour in neighbours:
+            assert i in table[neighbour]
