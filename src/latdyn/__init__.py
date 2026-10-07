@@ -3,8 +3,9 @@
 Modules
 -------
 lattice      geometry: site indexing and neighbour tables
-ising        Ising energy and local energy changes
-metropolis   single-spin-flip Metropolis dynamics
+hamiltonian  Pair-interaction energy and swap energy changes
+moves        swap proposals (any pair, nearest neighbour)
+sweep        Metropolis sweep over swap moves
 observables  per-site energy and magnetisation
 analysis     autocorrelation, error bars, Binder cumulant, heat capacity
 """
