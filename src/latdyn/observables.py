@@ -13,11 +13,11 @@ def energy_per_site(energy, n_sites):
     -------
     float
     """
-    raise NotImplementedError
+    return energy / n_sites
 
 
-def abs_magnetisation_per_site(spins):
-    """Return |sum of spins| / N.
+def magnetisation_per_site(spins):
+    """Return (sum of spins) / N.
 
     Parameters
     ----------
@@ -27,4 +27,4 @@ def abs_magnetisation_per_site(spins):
     -------
     float
     """
-    raise NotImplementedError
+    return spins.sum() / spins.shape[0]
