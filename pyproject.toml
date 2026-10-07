@@ -12,6 +12,7 @@ dependencies = [
     "matplotlib",
     "numba",
     "pandas",
+    "ipykernel",
 ]
 
 [project.optional-dependencies]

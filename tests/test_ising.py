@@ -6,14 +6,14 @@ from latdyn import ising, lattice
 
 
 def test_delta_energy_matches_recompute():
-    """For a random L x L configuration, delta_energy_flip at every site equals
+    """For a random Lx x Ly configuration, delta_energy_flip at every site equals
     total_energy(after) - total_energy(before) to within 1e-12."""
-    L, J, h = 5, 1.0, 0.3
-    N = L * L
+    Lx, Ly, J, h = 5, 5, 1.0, 0.3
+    N = Lx * Ly
 
     rng = np.random.default_rng(0)
     spins = rng.choice(np.array([-1, 1], dtype=np.int8), size=N)
-    neighbours = lattice.square_neighbours(L)
+    neighbours = lattice.plane_neighbours(Lx, Ly)
 
     for site in range(N):
         before = ising.total_energy(spins, neighbours, J, h)

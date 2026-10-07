@@ -6,14 +6,14 @@ from latdyn import ising, lattice, metropolis
 
 
 def test_running_energy_matches_recompute():
-    """After many sweeps on an L x L lattice, the running energy equals total_energy(spins)."""
-    L, beta, J, h = 5, 1.0, 1.0, 1.0
-    N = L * L
+    """After many sweeps on an Lx x Ly lattice, the running energy equals total_energy(spins)."""
+    Lx, Ly, beta, J, h = 5, 5, 1.0, 1.0, 1.0
+    N = Lx * Ly
     n_sweeps = 100
 
     rng = np.random.default_rng(0)
     spins = rng.choice(np.array([-1, 1], dtype=np.int8), size=N)
-    neighbours = lattice.square_neighbours(L)
+    neighbours = lattice.plane_neighbours(Lx, Ly)
 
     energy = ising.total_energy(spins, neighbours, J, h)
     for _ in range(n_sweeps):
@@ -24,14 +24,14 @@ def test_running_energy_matches_recompute():
 
 def test_same_seed_same_trajectory():
     """Two runs with the same seed give identical spins and energies."""
-    L, beta, J, h = 5, 1.0, 1.0, 1.0
-    N = L * L
+    Lx, Ly, beta, J, h = 5, 5, 1.0, 1.0, 1.0
+    N = Lx * Ly
 
     rng_1 = np.random.default_rng(0)
     rng_2 = np.random.default_rng(0)
     spins_1 = rng_1.choice(np.array([-1, 1], dtype=np.int8), size=N)
     spins_2 = rng_2.choice(np.array([-1, 1], dtype=np.int8), size=N)
-    neighbours = lattice.square_neighbours(L)
+    neighbours = lattice.plane_neighbours(Lx, Ly)
 
     energy = ising.total_energy(spins_1, neighbours, J, h)
     energy_1, accepted_1 = metropolis.metropolis_sweep(
@@ -46,10 +46,10 @@ def test_same_seed_same_trajectory():
     assert accepted_1 == accepted_2
 
 
-def exact_mean_energy_per_site(L, beta, J, h):
-    """Exact <E>/N by summing over all 2**(L*L) spin states."""
-    N = L * L
-    neighbours = lattice.square_neighbours(L)
+def exact_mean_energy_per_site(Lx, Ly, beta, J, h):
+    """Exact <E>/N by summing over all 2**N spin states."""
+    N = Lx * Ly
+    neighbours = lattice.plane_neighbours(Lx, Ly)
     # Row c holds the spins of state c: bit i of c gives spin i (0 -> -1, 1 -> +1).
     states = np.arange(2**N)[:, None]
     spins = (((states >> np.arange(N)) & 1) * 2 - 1).astype(np.int8)
@@ -62,14 +62,14 @@ def exact_mean_energy_per_site(L, beta, J, h):
 
 
 def test_exact_enumeration():
-    """On an L x L lattice (2**N states), the exact <E>/N agrees with a
+    """On an Lx x Ly lattice (2**N states), the exact <E>/N agrees with a
     Metropolis estimate within 4 blocking standard errors."""
-    L, beta, J, h = 4, 0.3, 1.0, 0.1
-    N = L * L
-    exact = exact_mean_energy_per_site(L, beta, J, h)
+    Lx, Ly, beta, J, h = 4, 4, 0.3, 1.0, 0.1
+    N = Lx * Ly
+    exact = exact_mean_energy_per_site(Lx, Ly, beta, J, h)
 
     rng = np.random.default_rng(42)
-    neighbours = lattice.square_neighbours(L)
+    neighbours = lattice.plane_neighbours(Lx, Ly)
     spins = np.ones(N, dtype=np.int8)
     energy = ising.total_energy(spins, neighbours, J, h)
 

@@ -33,7 +33,6 @@ LATTICES = {
 
 def parse_args():
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    p.add_argument("T", type=float, help="temperature in units of J/k_B")
     p.add_argument("--lattice", choices=list(LATTICES), required=True, help="lattice type")
     p.add_argument(
         "--size", type=int, nargs="+", required=True,
@@ -42,6 +41,7 @@ def parse_args():
     p.add_argument("--sweeps", type=int, required=True, help="measured sweeps")
     p.add_argument("--burn", type=int, default=1000, help="burn-in sweeps")
     p.add_argument("--seed", type=int, required=True)
+    p.add_argument("--T", type=float, help="temperature in units of J/k_B")
     p.add_argument("--J", type=float, default=1.0)
     p.add_argument("--h", type=float, default=0.0)
     p.add_argument("--start", choices=["ordered", "random"], default="ordered")
