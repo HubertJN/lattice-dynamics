@@ -1,0 +1,237 @@
+"""Simulated annealing of a fixed-composition alloy on a cubic lattice.
+
+Walks a geometric temperature ladder downward in Kelvin, carrying ONE configuration
+through the whole descent, and writes a per-temperature summary to CSV.
+
+Pair energies come from the alloy file in meV per bond, so the recorded energies are
+meV per atom. Because swaps conserve composition, this anneals configurational order at
+fixed composition (ordering or phase separation), not magnetisation.
+
+Usage
+-----
+    python scripts/run_anneal.py --alloy alloys/example_binary.toml --size 8 8 8 \
+        --T-start 1500 --T-stop 300 --n-temps 24 --burn 500 --sweeps 2000 --seed 1 \
+        --move nn --out anneal.csv
+"""
+import argparse
+import datetime
+import time
+
+import numpy as np
+import pandas as pd
+
+import latdyn
+from latdyn import alloy as alloy_module
+from latdyn import analysis, hamiltonian, lattice, moves, observables, sweep, units
+
+# Move name -> jitted proposal function from latdyn.moves.
+MOVES = {
+    "any": moves.any_pair,
+    "nn": moves.nearest_neighbour,
+}
+
+# The lattice this script builds. The alloy file must have been derived for it.
+LATTICE = "cubic"
+
+
+def parse_args():
+    """Parse the command line and return the namespace.
+
+    Returns
+    -------
+    argparse.Namespace
+    """
+    p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    p.add_argument("--alloy", required=True,
+                   help="TOML file of elements, composition and pair energies in meV")
+    p.add_argument("--size", type=int, nargs=3, required=True, metavar=("Lx", "Ly", "Lz"),
+                   help="lattice lengths")
+    p.add_argument("--T-start", type=float, required=True,
+                   help="start temperature in Kelvin")
+    p.add_argument("--T-stop", type=float, required=True,
+                   help="end temperature in Kelvin")
+    p.add_argument("--n-temps", type=int, required=True, help="number of sampled temps")
+    p.add_argument("--sweeps", type=int, required=True, help="measured sweeps")
+    p.add_argument("--burn", type=int, default=1000, help="burn-in sweeps")
+    p.add_argument("--seed", type=int, required=True)
+    p.add_argument("--move", choices=list(MOVES), default="any", help="swap proposal")
+    p.add_argument("--out", required=True, help="output CSV path")
+
+    args = p.parse_args()
+    if not args.T_stop > 0:
+        p.error("--T-stop must be greater than 0 K")
+    if not args.T_start > args.T_stop:
+        p.error("--T-start must be greater than --T-stop")
+    if not args.n_temps >= 2:
+        p.error("--n-temps must be at least 2")
+
+    return args
+
+
+def temperature_schedule(T_start, T_stop, n_temps):
+    """Return n_temps temperatures from T_start down to T_stop, geometrically spaced.
+
+    Parameters
+    ----------
+    T_start, T_stop : float
+        First and last temperature. Both must be positive, with T_start > T_stop.
+    n_temps : int
+        Number of rungs, at least 2.
+
+    Returns
+    -------
+    numpy.ndarray, shape (n_temps,)
+        Decreasing, with schedule[0] == T_start and schedule[-1] == T_stop.
+    """
+    return np.geomspace(T_start, T_stop, n_temps)
+
+
+def standard_error(e):
+    """Return the standard error of the mean of a correlated time series.
+
+    Parameters
+    ----------
+    e : numpy.ndarray, shape (n,)
+        One measurement per sweep.
+
+    Returns
+    -------
+    float
+    """
+
+    # A fully frozen chain gives a constant series, which has no autocorrelation
+    # function: autocorrelation() would divide 0 by 0 and return nan.
+    if e.var() == 0:
+        return 0.0
+
+    acf = analysis.autocorrelation(e)
+    tau = analysis.integrated_autocorrelation_time(acf)
+
+    return np.sqrt(2 * tau * e.var(ddof=1) / len(e))
+
+
+def anneal(sizes, T_start, T_stop, n_temps, n_burn, n_sweeps, seed, alloy,
+           move="any"):
+    """Anneal one configuration down the temperature ladder.
+
+    Parameters
+    ----------
+    sizes : sequence of int
+        Lattice lengths (Lx, Ly, Lz).
+    T_start, T_stop : float
+        Ends of the ladder, in Kelvin.
+    n_temps : int
+        Number of rungs.
+    n_burn : int
+        Sweeps discarded at EACH temperature, after the temperature changes.
+    n_sweeps : int
+        Measured sweeps at each temperature.
+    seed : int
+    alloy : latdyn.alloy.Alloy
+        Elements, composition and shell-1 pair energies in meV per bond.
+    move : str
+        Key of MOVES.
+
+    Returns
+    -------
+    tuple of numpy.ndarray
+        (temperatures, e_mean, e_sq_mean, e_err, acceptance, species). The first five
+        have shape (n_temps,); temperatures are Kelvin and energies meV per atom.
+        e_sq_mean is the mean of the SQUARED energy per atom, so that
+        e_sq_mean - e_mean**2 gives the variance behind the heat capacity.
+        species is the final configuration, whose composition is recorded in the output.
+    """
+    if alloy.lattice != LATTICE:
+        raise ValueError(
+            f"{alloy.path}: pair energies were derived for {alloy.lattice!r}, but this "
+            f"script builds a {LATTICE!r} lattice"
+        )
+
+    neighbours = lattice.cubic_neighbours(*sizes)
+    N = neighbours.shape[0]
+    temperatures = temperature_schedule(T_start, T_stop, n_temps)
+    V = alloy.pair_matrix(shell=1)
+    move_fn = MOVES[move]
+    rng = np.random.default_rng(seed)
+
+    species = alloy.initial_species(N, rng)
+    energy = hamiltonian.total_energy(species, neighbours, V)
+    e = np.empty(n_sweeps)
+    e_mean = np.empty(n_temps)
+    e_sq_mean = np.empty(n_temps)
+    e_err = np.empty(n_temps)
+    acceptance = np.empty(n_temps)
+
+    for k, t in enumerate(temperatures):
+        beta = units.beta_from_kelvin(t)
+        for _ in range(n_burn):
+            energy, _ = sweep.sweep(species, neighbours, V, beta, energy, rng, move_fn)
+
+        total_accepted = 0
+        for i in range(n_sweeps):
+            energy, n_accepted = sweep.sweep(species, neighbours, V, beta, energy, rng, move_fn)
+            e[i] = observables.energy_per_site(energy, N)
+            total_accepted += n_accepted
+
+        e_mean[k] = e.mean()
+        e_sq_mean[k] = (e**2).mean()
+        e_err[k] = standard_error(e)
+        acceptance[k] = total_accepted / (N * n_sweeps)
+    
+    return temperatures, e_mean, e_sq_mean, e_err, acceptance, species
+
+
+def write_output(path, temperatures, e_mean, e_sq_mean, e_err, acceptance, params):
+    """Write the per-temperature summary as CSV, with the run parameters as # comments.
+
+    Parameters
+    ----------
+    path : str
+    temperatures, e_mean, e_sq_mean, e_err, acceptance : numpy.ndarray, shape
+        (n_temps,). Temperatures in Kelvin, energies in meV per atom.
+    params : dict
+        Written as `# key = value` lines above the header.
+    """
+    df = pd.DataFrame({
+        "T_K": temperatures,
+        "e_mean_meV": e_mean,
+        "e_sq_mean_meV2": e_sq_mean,
+        "e_err_meV": e_err,
+        "acceptance": acceptance,
+    })
+    with open(path, "w") as f:
+        f.writelines(f"# {key} = {value}\n" for key, value in params.items())
+        df.to_csv(f, index=False, float_format="%.10g")
+
+
+def main():
+    """Parse arguments, run the anneal, write the CSV and print a short summary."""
+    args = parse_args()
+    alloy = alloy_module.load_alloy(args.alloy)
+    t0 = time.perf_counter()
+    temperatures, e_mean, e_sq_mean, e_err, acceptance, species = anneal(
+        args.size, args.T_start, args.T_stop, args.n_temps, args.burn, args.sweeps,
+        args.seed, alloy, args.move
+    )
+    elapsed = time.perf_counter() - t0
+
+    params = {
+        **{f"L{axis}": length for axis, length in zip("xyz", args.size)},
+        "T_start_K": args.T_start, "T_stop_K": args.T_stop, "n_temps": args.n_temps,
+        **alloy.provenance(species),
+        "units": "energy in meV per atom, temperature in K",
+        "move": args.move,
+        "seed": args.seed, "burn": args.burn, "sweeps": args.sweeps,
+        "latdyn_version": latdyn.__version__,
+        "date": datetime.datetime.now(tz=datetime.UTC).isoformat(timespec="seconds"),
+        "runtime_s": round(elapsed, 2),
+    }
+    write_output(args.out, temperatures, e_mean, e_sq_mean, e_err, acceptance, params)
+    print(f"Wrote {args.n_temps} temperatures to {args.out} in {elapsed:.1f} s")
+    N = int(np.prod(args.size))
+    rate = (args.burn + args.sweeps) * N * args.n_temps / elapsed
+    print(f"Performed {rate:.2e} Monte Carlo moves per second")
+
+
+if __name__ == "__main__":
+    main()

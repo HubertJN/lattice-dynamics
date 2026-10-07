@@ -17,6 +17,11 @@ def ising_pair_matrix(J=1.0):
     """Return the 2x2 pair matrix of an Ising model with coupling J.
 
     Species 0 is spin -1 and species 1 is spin +1, so V[a, b] = -J * s_a * s_b.
+
+    In alloy terms this is the interchange energy
+    V_eff = V_AB - (V_AA + V_BB) / 2 = 2J, so a published interchange parameter enters
+    here as J = V_eff / 2. Positive J favours like neighbours and therefore demixes;
+    negative J favours unlike neighbours and orders.
     """
     return np.array([[-J, J], [J, -J]])
 

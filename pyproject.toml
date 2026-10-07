@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "latdyn"
 version = "0.1.0"
 description = "Fixed-lattice Monte Carlo: Ising and alloy models, Metropolis and Wang-Landau."
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = [
     "numpy",
     "matplotlib",
