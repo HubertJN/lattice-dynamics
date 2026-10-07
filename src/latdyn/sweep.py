@@ -54,5 +54,6 @@ def perform_sweep(species, neighbours, V, beta, sites, u, log_u, move, delta_fn)
             species[i] = species[j]
             species[j] = tmp
             delta_total += dE
-            n_accepted += 1
+            if species[i] != species[j]:
+                n_accepted += 1
     return delta_total, n_accepted
