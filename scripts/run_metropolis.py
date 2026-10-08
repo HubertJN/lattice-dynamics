@@ -28,16 +28,14 @@ MOVES = {
     "nn": moves.nearest_neighbour,
 }
 
-# Lattices this script can build. The alloy file must have been derived for one of them.
-LATTICES = ("cubic",)
-
 
 def parse_args():
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--alloy", required=True,
                    help="TOML file of elements, composition and pair energies in meV")
     p.add_argument("--size", type=int, nargs=3, required=True, metavar=("Lx", "Ly", "Lz"),
-                   help="lattice lengths")
+                   help="number of unit CELLS along each axis; the atom count is this "
+                        "times the lattice's sites per cell")
     p.add_argument("--T", type=float, required=True, help="temperature in Kelvin")
     p.add_argument("--sweeps", type=int, required=True, help="measured sweeps")
     p.add_argument("--burn", type=int, default=1000, help="burn-in sweeps")
@@ -58,7 +56,8 @@ def run(sizes, T, n_burn, n_sweeps, seed, alloy, move="any"):
     Parameters
     ----------
     sizes : sequence of int
-        Lattice lengths (Lx, Ly, Lz).
+        Number of cells along x, y and z. The atom count is this times the lattice's
+        sites per cell.
     T : float
         Temperature in Kelvin.
     n_burn : int
@@ -67,44 +66,46 @@ def run(sizes, T, n_burn, n_sweeps, seed, alloy, move="any"):
         Measured sweeps.
     seed : int
     alloy : latdyn.alloy.Alloy
-        Elements, composition and shell-1 pair energies in meV per bond.
+        Elements, composition, lattice and per-shell pair energies in meV per bond.
     move : str
         Key of MOVES.
 
     Returns
     -------
     tuple
-        (e, acceptance, species). e is meV per atom, one entry per sweep; acceptance is
-        the fraction of proposals accepted; species is the final configuration, whose
-        composition is recorded in the output.
+        (e, acceptance, species, shell_table). e is meV per atom, one entry per sweep;
+        acceptance is the fraction of proposals accepted; species is the final
+        configuration; shell_table describes the geometry that was built.
     """
-    if alloy.lattice not in LATTICES:
-        raise ValueError(
-            f"{alloy.path}: pair energies were derived for {alloy.lattice!r}, but this "
-            f"script can build {', '.join(LATTICES)}"
-        )
-
-    neighbours = lattice.cubic_neighbours(*sizes)
+    shell_table = lattice.shell_neighbours(sizes, alloy.n_shells, alloy.lattice)
+    neighbours, shell_of_column = shell_table.table, shell_table.shell_of_column
     N = neighbours.shape[0]
     beta = units.beta_from_kelvin(T)
-    V = alloy.pair_matrix(shell=1)
+    V = alloy.pair_matrices()
     move_fn = MOVES[move]
     rng = np.random.default_rng(seed)
 
+    # Swaps exchange touching atoms, so proposals come from the first shell alone even
+    # when the energy accounts for further ones. The copy keeps the array contiguous.
+    move_neighbours = np.ascontiguousarray(neighbours[:, :shell_table.shell_sizes[0]])
+
     species = alloy.initial_species(N, rng)
-    energy = hamiltonian.total_energy(species, neighbours, V)
+    energy = hamiltonian.total_energy(species, neighbours, shell_of_column, V)
+    print(alloy_module.describe_run(alloy, sizes, shell_table))
 
     for _ in range(n_burn):
-        energy, _ = sweep.sweep(species, neighbours, V, beta, energy, rng, move_fn)
+        energy, _ = sweep.sweep(species, neighbours, shell_of_column, V, beta, energy,
+                                rng, move_fn, move_neighbours)
 
     e = np.empty(n_sweeps)
     acceptance = np.empty(n_sweeps)
     for i in range(n_sweeps):
-        energy, n_accepted = sweep.sweep(species, neighbours, V, beta, energy, rng, move_fn)
+        energy, n_accepted = sweep.sweep(species, neighbours, shell_of_column, V, beta,
+                                         energy, rng, move_fn, move_neighbours)
         e[i] = observables.energy_per_site(energy, N)
         acceptance[i] = n_accepted / N
 
-    return e, acceptance, species
+    return e, acceptance, species, shell_table
 
 
 def write_output(path, e, acceptance, params):
@@ -123,13 +124,18 @@ def main():
     args = parse_args()
     alloy = alloy_module.load_alloy(args.alloy)
     t0 = time.perf_counter()
-    e, acceptance, species = run(
+    e, acceptance, species, shell_table = run(
         args.size, args.T, args.burn, args.sweeps, args.seed, alloy, args.move
     )
     elapsed = time.perf_counter() - t0
+    N = shell_table.table.shape[0]
 
     params = {
-        **{f"L{axis}": length for axis, length in zip("xyz", args.size)},
+        **{f"L{axis}_cells": length for axis, length in zip("xyz", args.size)},
+        "n_basis": shell_table.n_basis,
+        "n_atoms": N,
+        "shell_distances": " ".join(f"{d:.6g}" for d in shell_table.shell_distances),
+        "shell_sizes": " ".join(str(z) for z in shell_table.shell_sizes),
         "T_K": args.T,
         **alloy.provenance(species),
         "units": "energy in meV per atom, temperature in K",
@@ -141,7 +147,6 @@ def main():
     }
     write_output(args.out, e, acceptance, params)
     print(f"Wrote {args.sweeps} sweeps to {args.out} in {elapsed:.1f} s")
-    N = int(np.prod(args.size))
     rate = (args.burn + args.sweeps) * N / elapsed
     print(f"Performed {rate:.2e} Monte Carlo moves per second")
 

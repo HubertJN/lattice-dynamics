@@ -15,16 +15,3 @@ def energy_per_site(energy, n_sites):
     """
     return energy / n_sites
 
-
-def magnetisation_per_site(spins):
-    """Return (sum of spins) / N.
-
-    Parameters
-    ----------
-    spins : numpy.ndarray of int8, shape (N,)
-
-    Returns
-    -------
-    float
-    """
-    return spins.sum() / spins.shape[0]

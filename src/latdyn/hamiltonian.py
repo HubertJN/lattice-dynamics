@@ -1,10 +1,12 @@
 """Pair-interaction Hamiltonian on a fixed lattice.
 
-E = sum over nearest-neighbour bonds of V[s_i, s_j]
+E = sum over bonds of V[shell of the bond, s_i, s_j]
 
 State is an integer array of species indices 0..n-1, one per site. V is an
-(n, n) symmetric matrix of pair energies. The Ising model is the n = 2 case,
-built by `ising_pair_matrix`.
+(n_shells, n, n) stack of symmetric matrices of pair energies, one per coordination
+shell, in meV per bond. Which shell a neighbour belongs to is given by
+`shell_of_column`, from `latdyn.lattice.shell_neighbours`. The Ising model is the
+single-shell n = 2 case, built by `ising_pair_matrix`.
 
 Every function here is jitted so it can be called from jitted sweeps.
 """
@@ -27,7 +29,7 @@ def ising_pair_matrix(J=1.0):
 
 
 @njit(cache=True)
-def total_energy(species, neighbours, V):
+def total_energy(species, neighbours, shell_of_column, V):
     """Return the total energy of a configuration.
 
     Each bond is visited from both ends, so the sum is halved.
@@ -36,16 +38,21 @@ def total_energy(species, neighbours, V):
     for i in range(neighbours.shape[0]):
         a = species[i]
         for k in range(neighbours.shape[1]):
-            bond_sum += V[a, species[neighbours[i, k]]]
+            bond_sum += V[shell_of_column[k], a, species[neighbours[i, k]]]
     return 0.5 * bond_sum
 
 
 @njit(cache=True)
-def delta_energy_swap(species, neighbours, V, i, j):
+def delta_energy_swap(species, neighbours, shell_of_column, V, i, j):
     """Return the energy change from swapping the species on sites i and j.
 
     Works for any pair of sites, neighbouring or not. Bonds between i and j
     themselves are unchanged by the swap (V is symmetric), so they are skipped.
+
+    One shell lookup serves both halves of the sum because column k is the same offset
+    from i as it is from j, and so belongs to the same shell. Skipping on `n != j` is
+    only correct while each neighbour is reached by exactly one offset, which
+    latdyn.lattice enforces by requiring L >= 2 * max|dn| + 1.
     """
     a = species[i]
     b = species[j]
@@ -54,10 +61,11 @@ def delta_energy_swap(species, neighbours, V, i, j):
 
     delta = 0.0
     for k in range(neighbours.shape[1]):
+        s = shell_of_column[k]
         n = neighbours[i, k]
         if n != j:
-            delta += V[b, species[n]] - V[a, species[n]]
+            delta += V[s, b, species[n]] - V[s, a, species[n]]
         n = neighbours[j, k]
         if n != i:
-            delta += V[a, species[n]] - V[b, species[n]]
+            delta += V[s, a, species[n]] - V[s, b, species[n]]
     return delta

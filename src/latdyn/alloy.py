@@ -7,9 +7,9 @@ stay on the command line.
 Pair energies are meV per bond and the matrix is indexed by position in `elements`, so
 `V[i, j]` is the energy of a bond between `elements[i]` and `elements[j]`.
 
-One table is given per coordination shell, shell 1 being nearest neighbour. The format
-allows several; only shell 1 can be used at present, because `latdyn.lattice` builds
-nearest-neighbour tables only.
+One table is given per coordination shell, shell 1 being nearest neighbour. Shells must
+be given contiguously from 1: if an interaction vanishes at some distance, write an
+explicit matrix of zeros so that it is visible in the file.
 
 See `alloys/` for examples.
 """
@@ -19,9 +19,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-# Lattice names the format accepts, and the subset latdyn.lattice can actually build.
-KNOWN_LATTICES = ("cubic", "fcc", "bcc")
-SUPPORTED_LATTICES = ("cubic",)
+from latdyn import lattice as lattice_module
 
 # `species` is int8, so this is the hard ceiling on the number of elements.
 MAX_SPECIES = 127
@@ -44,7 +42,7 @@ class Alloy:
     lattice : str
         The lattice these energies were derived for.
     shells : dict of {int: numpy.ndarray}
-        Shell index -> (n, n) symmetric matrix of meV per bond.
+        1-based shell index -> (n, n) symmetric matrix of meV per bond.
     units : str
         Energy unit declared in the file; always "meV" at present.
     path : str
@@ -63,6 +61,23 @@ class Alloy:
     def n_species(self):
         """Number of elements."""
         return len(self.elements)
+
+    @property
+    def n_shells(self):
+        """Number of coordination shells the interactions cover."""
+        return len(self.shells)
+
+    def pair_matrices(self):
+        """Return the pair energies as one (n_shells, n, n) array in shell order.
+
+        This is the form latdyn.hamiltonian expects, indexed by the 0-based
+        `shell_of_column` from latdyn.lattice.shell_neighbours.
+
+        Returns
+        -------
+        numpy.ndarray, shape (n_shells, n, n)
+        """
+        return np.stack([self.shells[shell] for shell in sorted(self.shells)])
 
     def pair_matrix(self, shell=1):
         """Return the (n, n) pair-energy matrix for one shell, in meV per bond.
@@ -158,8 +173,41 @@ class Alloy:
                 f"{x:.6g}" for x in self.realised_composition(species)
             )
         fields["alloy_lattice"] = self.lattice
+        fields["n_shells"] = self.n_shells
 
         return fields
+
+
+def describe_run(alloy, lengths, shell_table):
+    """Return two lines describing the lattice, the atom count and the shells.
+
+    The number of atoms is not `prod(lengths)` once a lattice has more than one site per
+    cell, so both scripts print this before starting.
+
+    Parameters
+    ----------
+    alloy : Alloy
+    lengths : sequence of int
+        Number of cells along x, y and z.
+    shell_table : latdyn.lattice.ShellTable
+
+    Returns
+    -------
+    str
+    """
+    Lx, Ly, Lz = lengths
+    n_sites = shell_table.table.shape[0]
+    shells = ", ".join(
+        f"d = {d:.4f} (z = {z})"
+        for d, z in zip(shell_table.shell_distances, shell_table.shell_sizes)
+    )
+    elements = "-".join(alloy.elements)
+
+    return (
+        f"{elements} on {alloy.lattice}, {shell_table.n_basis} site(s)/cell, "
+        f"{Lx} x {Ly} x {Lz} cells -> {n_sites} atoms\n"
+        f"{alloy.n_shells} interaction shell(s): {shells}"
+    )
 
 
 def _require(table, key, where, path):
@@ -220,12 +268,10 @@ def load_alloy(path):
         raise ValueError(f"{path}: 'composition' sums to {composition.sum()}, not 1")
 
     lattice = _require(alloy, "lattice", "alloy", path)
-    if lattice not in KNOWN_LATTICES:
-        raise ValueError(f"{path}: unknown lattice {lattice!r}, expected one of {KNOWN_LATTICES}")
-    if lattice not in SUPPORTED_LATTICES:
-        raise NotImplementedError(
-            f"{path}: lattice {lattice!r} is not implemented yet; "
-            f"latdyn.lattice can build {SUPPORTED_LATTICES}"
+    if lattice not in lattice_module.LATTICES:
+        raise ValueError(
+            f"{path}: unknown lattice {lattice!r}, expected one of "
+            f"{tuple(lattice_module.LATTICES)}"
         )
 
     units = interactions.get("units", "meV")
@@ -260,10 +306,11 @@ def load_alloy(path):
 
         shells[index] = V
 
-    if sorted(shells) != [1]:
-        raise NotImplementedError(
-            f"{path}: shells {sorted(shells)} were given, but only shell 1 can be used "
-            "at present; latdyn.lattice builds nearest-neighbour tables only"
+    if sorted(shells) != list(range(1, len(shells) + 1)):
+        raise ValueError(
+            f"{path}: shells {sorted(shells)} are not contiguous from 1. Give every "
+            "shell up to the furthest one you need, using a matrix of zeros where an "
+            "interaction vanishes."
         )
 
     return Alloy(

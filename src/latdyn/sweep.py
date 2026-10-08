@@ -11,7 +11,8 @@ from numba import njit
 from latdyn import hamiltonian
 
 
-def sweep(species, neighbours, V, beta, energy, rng, move, delta_fn=hamiltonian.delta_energy_swap):
+def sweep(species, neighbours, shell_of_column, V, beta, energy, rng, move,
+          move_neighbours=None, delta_fn=hamiltonian.delta_energy_swap):
     """Run one sweep in place and return (new_energy, n_accepted).
 
     Parameters
@@ -19,8 +20,11 @@ def sweep(species, neighbours, V, beta, energy, rng, move, delta_fn=hamiltonian.
     species : numpy.ndarray of int, shape (N,)
         Configuration, modified in place.
     neighbours : numpy.ndarray of int, shape (N, z)
-    V : numpy.ndarray, shape (n, n)
-        Symmetric pair-energy matrix.
+        Every shell the energy accounts for.
+    shell_of_column : numpy.ndarray of int, shape (z,)
+        Shell index of each column of `neighbours`.
+    V : numpy.ndarray, shape (n_shells, n, n)
+        Symmetric pair-energy matrix per shell.
     beta : float
         Inverse temperature.
     energy : float
@@ -28,27 +32,36 @@ def sweep(species, neighbours, V, beta, energy, rng, move, delta_fn=hamiltonian.
     rng : numpy.random.Generator
     move : jitted function
         A proposal from latdyn.moves.
+    move_neighbours : numpy.ndarray of int, shape (N, z_move), optional
+        The table the proposal samples from, defaulting to `neighbours`. Kawasaki
+        dynamics passes the nearest-neighbour shell alone, as a contiguous array.
     delta_fn : jitted function
-        delta_fn(species, neighbours, V, i, j) -> energy change of swapping i and j.
+        delta_fn(species, neighbours, shell_of_column, V, i, j) -> energy change of
+        swapping i and j.
     """
+    if move_neighbours is None:
+        move_neighbours = neighbours
+
     n = species.shape[0]
     sites = rng.integers(0, n, size=n)
     u = rng.random(n)
     log_u = np.log(rng.random(n))
     delta_total, n_accepted = perform_sweep(
-        species, neighbours, V, beta, sites, u, log_u, move, delta_fn
+        species, neighbours, shell_of_column, V, beta, sites, u, log_u, move,
+        move_neighbours, delta_fn
     )
     return energy + delta_total, n_accepted
 
 
 @njit(cache=True)
-def perform_sweep(species, neighbours, V, beta, sites, u, log_u, move, delta_fn):
+def perform_sweep(species, neighbours, shell_of_column, V, beta, sites, u, log_u, move,
+                  move_neighbours, delta_fn):
     """Propose and test one swap per entry of `sites`; return (total dE, accepted)."""
     delta_total = 0.0
     n_accepted = 0
     for k in range(sites.shape[0]):
-        i, j = move(neighbours, sites[k], u[k])
-        dE = delta_fn(species, neighbours, V, i, j)
+        i, j = move(move_neighbours, sites[k], u[k])
+        dE = delta_fn(species, neighbours, shell_of_column, V, i, j)
         if log_u[k] < -beta * dE:
             tmp = species[i]
             species[i] = species[j]

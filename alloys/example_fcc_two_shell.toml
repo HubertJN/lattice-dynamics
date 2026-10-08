@@ -1,0 +1,27 @@
+# Illustrative fcc alloy with first and second neighbour interactions -- NOT measured values.
+#
+# fcc uses the conventional cubic cell, so there are 4 sites per cell: a run with
+# --size 8 8 8 simulates 4 x 8^3 = 2048 atoms, not 512.
+#
+# Shell 1 is the 12 nearest neighbours at d = a/sqrt(2); shell 2 is the 6 at d = a.
+# Shells must be given contiguously from 1, so write a matrix of zeros if an interaction
+# vanishes at some distance rather than leaving the shell out.
+
+[alloy]
+name        = "Example fcc, two shells"
+elements    = ["A", "B"]
+composition = [0.75, 0.25]
+lattice     = "fcc"
+
+[interactions]
+units = "meV"
+
+[[interactions.shells]]
+shell = 1
+V = [[-40.0, -55.0],
+     [-55.0, -30.0]]
+
+[[interactions.shells]]
+shell = 2
+V = [[ -4.0,   2.0],
+     [  2.0,  -3.0]]
