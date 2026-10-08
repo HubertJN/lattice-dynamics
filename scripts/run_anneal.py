@@ -31,7 +31,7 @@ MOVES = {
 }
 
 # The lattice this script builds. The alloy file must have been derived for it.
-LATTICE = "cubic"
+LATTICE = ["cubic"]
 
 
 def parse_args():
@@ -141,7 +141,7 @@ def anneal(sizes, T_start, T_stop, n_temps, n_burn, n_sweeps, seed, alloy,
         e_sq_mean - e_mean**2 gives the variance behind the heat capacity.
         species is the final configuration, whose composition is recorded in the output.
     """
-    if alloy.lattice != LATTICE:
+    if alloy.lattice not in LATTICE:
         raise ValueError(
             f"{alloy.path}: pair energies were derived for {alloy.lattice!r}, but this "
             f"script builds a {LATTICE!r} lattice"

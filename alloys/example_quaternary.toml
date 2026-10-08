@@ -1,8 +1,4 @@
 # Illustrative four-element, non-equiatomic alloy -- NOT measured values.
-#
-# Exercises the parts a binary cannot: n > 2 species, a composition that does not
-# divide most lattices exactly, and distinct like-like energies per element.
-# Composition 50 / 25 / 15 / 10 at.%.
 
 [alloy]
 name        = "Example quaternary"

@@ -1,16 +1,7 @@
-# Illustrative ordering binary -- NOT measured values.
-#
-# Chosen so that unlike neighbours are favoured, giving an ordering (B2-like) alloy
-# rather than a demixing one:
-#   V_eff = V_AB - (V_AA + V_BB)/2 = -63.3 - (-35.0) = -28.3 meV
-# With J = V_eff / 2 = -14.15 meV and k_B T_c / |J| = 4.511524 for simple cubic, the
-# order-disorder transition should appear near 741 K.
-#
-# Replace these with real pair energies and record their provenance here: the DFT
-# functional and supercell, or the paper and table they came from.
+# Illustrative 2-element, non-equiatomic alloy (3D Ising Model) -- NOT measured values.
 
 [alloy]
-name        = "Example ordering binary"
+name        = "Ising J=1meV"
 elements    = ["A", "B"]
 composition = [0.5, 0.5]
 lattice     = "cubic"
@@ -20,5 +11,5 @@ units = "meV"
 
 [[interactions.shells]]
 shell = 1
-V = [[-40.0, -63.3],
-     [-63.3, -30.0]]
+V = [[-1.0,  1.0],
+     [ 1.0, -1.0]]
