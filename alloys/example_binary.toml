@@ -1,4 +1,5 @@
-# Illustrative 2-element, non-equiatomic alloy (3D Ising Model) -- NOT measured values.
+# Illustrative 2-element equiatomic alloy (3D Ising model) -- NOT measured values.
+# Transition temperature is around 52.35 K
 
 [alloy]
 name        = "Ising J=1meV"

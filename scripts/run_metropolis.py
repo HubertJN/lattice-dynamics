@@ -28,8 +28,8 @@ MOVES = {
     "nn": moves.nearest_neighbour,
 }
 
-# The lattice this script builds. The alloy file must have been derived for it.
-LATTICE = "cubic"
+# Lattices this script can build. The alloy file must have been derived for one of them.
+LATTICES = ("cubic",)
 
 
 def parse_args():
@@ -78,10 +78,10 @@ def run(sizes, T, n_burn, n_sweeps, seed, alloy, move="any"):
         the fraction of proposals accepted; species is the final configuration, whose
         composition is recorded in the output.
     """
-    if alloy.lattice != LATTICE:
+    if alloy.lattice not in LATTICES:
         raise ValueError(
             f"{alloy.path}: pair energies were derived for {alloy.lattice!r}, but this "
-            f"script builds a {LATTICE!r} lattice"
+            f"script can build {', '.join(LATTICES)}"
         )
 
     neighbours = lattice.cubic_neighbours(*sizes)
