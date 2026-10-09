@@ -182,7 +182,8 @@ def describe_run(alloy, lengths, shell_table):
     """Return two lines describing the lattice, the atom count and the shells.
 
     The number of atoms is not `prod(lengths)` once a lattice has more than one site per
-    cell, so both scripts print this before starting.
+    cell, so both scripts print this before starting. A third line appears if the box is
+    too small for the interaction range, since that is easy to miss in a stderr warning.
 
     Parameters
     ----------
@@ -203,11 +204,15 @@ def describe_run(alloy, lengths, shell_table):
     )
     elements = "-".join(alloy.elements)
 
-    return (
-        f"{elements} on {alloy.lattice}, {shell_table.n_basis} site(s)/cell, "
-        f"{Lx} x {Ly} x {Lz} cells -> {n_sites} atoms\n"
-        f"{alloy.n_shells} interaction shell(s): {shells}"
-    )
+    lines = [
+        (f"{elements} on {alloy.lattice}, {shell_table.n_basis} site(s)/cell, "
+         f"{Lx} x {Ly} x {Lz} cells -> {n_sites} atoms"),
+        f"{alloy.n_shells} interaction shell(s): {shells}",
+    ]
+    if shell_table.warning is not None:
+        lines.append(f"WARNING: {shell_table.warning}")
+
+    return "\n".join(lines)
 
 
 def _require(table, key, where, path):

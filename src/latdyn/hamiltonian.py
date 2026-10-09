@@ -50,9 +50,14 @@ def delta_energy_swap(species, neighbours, shell_of_column, V, i, j):
     themselves are unchanged by the swap (V is symmetric), so they are skipped.
 
     One shell lookup serves both halves of the sum because column k is the same offset
-    from i as it is from j, and so belongs to the same shell. Skipping on `n != j` is
-    only correct while each neighbour is reached by exactly one offset, which
-    latdyn.lattice enforces by requiring L >= 2 * max|dn| + 1.
+    from i as it is from j, and so belongs to the same shell.
+
+    Three kinds of bond are skipped, each because the swap leaves the total unchanged:
+    the i-j bond itself, since V is symmetric; and the self-bonds i-i and j-j, which a
+    box too small for its interaction range creates. The self-bonds move from V[a, a] to
+    V[b, b] at site i and back again at site j, so their contributions cancel and the
+    correct delta from them is zero. Skipping them keeps this function consistent with
+    total_energy even on an undersized box.
     """
     a = species[i]
     b = species[j]
@@ -63,9 +68,9 @@ def delta_energy_swap(species, neighbours, shell_of_column, V, i, j):
     for k in range(neighbours.shape[1]):
         s = shell_of_column[k]
         n = neighbours[i, k]
-        if n != j:
+        if n != j and n != i:
             delta += V[s, b, species[n]] - V[s, a, species[n]]
         n = neighbours[j, k]
-        if n != i:
+        if n != i and n != j:
             delta += V[s, a, species[n]] - V[s, b, species[n]]
     return delta

@@ -21,10 +21,15 @@ Conventions
   shell of each column, so the alloy file's `shell = 1` indexes V[0].
 - Distances are used only to sort neighbours into shells. The lattice parameter never
   enters the energy, so `cell` is in units of the cubic lattice constant.
-- Every cell length must satisfy L >= 2 * max|dn| + 1 for the shells in use, so that each
-  neighbour is reached by exactly one offset. Shells 1-3 of a cubic lattice need L >= 3.
+- A box with L >= 2 * max|dn| + 1 on every axis reaches each neighbour by exactly one
+  offset; shells 1-3 of a cubic lattice need L >= 3. Smaller boxes are allowed but warn,
+  because an atom then interacts with periodic images of itself: some bonds are counted
+  more than once, and in a very small box an atom becomes its own neighbour. The energy
+  stays self-consistent either way, so a run is reproducible, but it samples a
+  Hamiltonian with over-weighted bonds rather than the one the pair energies describe.
 """
 
+import warnings
 from typing import NamedTuple
 
 import numpy as np
@@ -61,6 +66,9 @@ class ShellTable(NamedTuple):
         Neighbour distance of each shell, in units of the cubic lattice constant.
     n_basis : int
         Sites per cell.
+    warning : str or None
+        Set when the box is too small for the interaction range, describing what is
+        over-counted. None when every neighbour is reached by exactly one offset.
     """
 
     table: np.ndarray
@@ -68,6 +76,7 @@ class ShellTable(NamedTuple):
     shell_sizes: np.ndarray
     shell_distances: np.ndarray
     n_basis: int
+    warning: str = None
 
 
 def site_index(x, y, z, Lx, Ly, Lz, b=0, n_basis=1):
@@ -224,17 +233,46 @@ def shell_offsets(cell, basis, n_shells):
             raise ValueError(f"could not resolve {n_shells} shells within a radius of 8 cells")
 
 
-def _check_fit(lengths, offsets):
-    """Raise ValueError if the box is too small for each neighbour to be reached once."""
+def _fit_warning(lengths, offsets, n_shells):
+    """Return a warning about periodic self-interaction, or None if the box is big enough.
+
+    A neighbour `reach` cells away is reached by exactly one offset only when every axis
+    has at least 2 * reach + 1 cells. In a smaller box an atom interacts with periodic
+    images of itself: some bonds are counted more than once, and once an offset wraps to
+    zero an atom becomes its own neighbour. Both are allowed, since a small box is often
+    what you have; the energy remains self-consistent and the run reproducible, but it is
+    not the Hamiltonian the pair energies describe.
+    """
     reach = max(max(abs(c) for c in dn) for per_b in offsets for dn, _ in per_b)
     needed = 2 * reach + 1
-    for axis, length in zip("xyz", lengths):
-        if length < needed:
-            raise ValueError(
-                f"L{axis} = {length} cells is too small for these shells: a neighbour "
-                f"{reach} cells away would be reached by more than one offset. "
-                f"Need L{axis} >= {needed}."
-            )
+    small = [(axis, length) for axis, length in zip("xyz", lengths) if length < needed]
+    if not small:
+        return None
+
+    axes = ", ".join(f"L{axis} = {length}" for axis, length in small)
+    # An offset wraps onto the site itself once a length divides it.
+    self_bonded = any(
+        length <= reach and any(
+            c % length == 0 and c != 0
+            for per_b in offsets for dn, _ in per_b for c in (dn[axis_index],)
+        )
+        for axis_index, (axis, length) in enumerate(small)
+    )
+    detail = (
+        " Some atoms are their own neighbours, so part of the interaction is a constant "
+        "self-energy that no swap can change."
+        if self_bonded else
+        " No atom is its own neighbour, but some pairs are bonded through more than one "
+        "periodic image, so those interactions are over-weighted."
+    )
+
+    return (
+        f"box is smaller than the interaction range of {n_shells} shell(s): {axes}, "
+        f"but reaching {reach} cell(s) needs at least {needed} per axis. Atoms interact "
+        f"with periodic images of themselves.{detail} The energy stays self-consistent, "
+        f"so the run is reproducible, but it is not the Hamiltonian the pair energies "
+        f"describe."
+    )
 
 
 def shell_neighbours(lengths, n_shells=1, name="cubic"):
@@ -252,11 +290,20 @@ def shell_neighbours(lengths, n_shells=1, name="cubic"):
     Returns
     -------
     ShellTable
+        Its `warning` is set if the box is too small for the interaction range, which is
+        permitted but changes the Hamiltonian being sampled.
+
+    Warns
+    -----
+    UserWarning
+        If any axis has fewer than 2 * max|dn| + 1 cells.
     """
     Lx, Ly, Lz = (int(length) for length in lengths)
     cell, basis = structure(name)
     offsets, shell_sizes, shell_distances = shell_offsets(cell, basis, n_shells)
-    _check_fit((Lx, Ly, Lz), offsets)
+    warning = _fit_warning((Lx, Ly, Lz), offsets, n_shells)
+    if warning is not None:
+        warnings.warn(warning, stacklevel=2)
 
     n_basis = basis.shape[0]
     n_sites = n_basis * Lx * Ly * Lz
@@ -276,7 +323,8 @@ def shell_neighbours(lengths, n_shells=1, name="cubic"):
                             x + dx, y + dy, z + dz, Lx, Ly, Lz, bp, n_basis
                         )
 
-    return ShellTable(table, shell_of_column, shell_sizes, shell_distances, n_basis)
+    return ShellTable(table, shell_of_column, shell_sizes, shell_distances, n_basis,
+                      warning)
 
 
 def cubic_neighbours(Lx, Ly, Lz):
