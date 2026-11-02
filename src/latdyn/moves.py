@@ -5,8 +5,7 @@ Every move has the signature
     move(neighbours, site, u) -> (i, j)
 
 where `site` is a uniformly random site index and `u` is a uniform random
-float in [0, 1). The move turns these into the pair of sites to exchange. Moves
-draw no random numbers themselves; the sweep supplies them.
+float in [0, 1). The move turns these into the pair of sites to exchange.
 """
 
 from numba import njit
