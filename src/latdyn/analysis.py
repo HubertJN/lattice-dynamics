@@ -43,7 +43,7 @@ def integrated_autocorrelation_time(acf, c=5):
     float
     """
     tau = 0.5
-    for w in range(len(acf)):
+    for w in range(1, len(acf)):
         tau += acf[w]
         if w >= c * tau:
             break
