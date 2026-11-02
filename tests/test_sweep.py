@@ -117,7 +117,7 @@ def test_uniform_configuration_reports_zero_acceptance(move):
     """
     table = lattice.shell_neighbours(LENGTHS, 1, "cubic")
     neighbours, shell_of_column = table.table, table.shell_of_column
-    V = hamiltonian.ising_pair_matrix(J)[None]
+    V = np.array([[-J, J], [J, -J]])
 
     rng = np.random.default_rng(0)
     species = np.zeros(neighbours.shape[0], dtype=np.int8)
