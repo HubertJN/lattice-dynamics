@@ -1,8 +1,7 @@
-"""Metropolis sweeps with swap moves.
+"""Metropolis sweeps.
 
 The move and the energy-change function are passed in as jitted functions, so
 either can be swapped without touching the sweep. A sweep is N proposed swaps.
-Swaps conserve composition.
 """
 
 import numpy as np
