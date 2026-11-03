@@ -132,15 +132,10 @@ def main():
     args = parse_args()
     alloy = alloy_module.load_alloy(args.alloy)
 
-    # size check
-    if alloy.lattice in lattice.LATTICES and len(args.size) != 3:
+    n_axes = 2 if alloy.lattice in lattice.LATTICES_2D else 3
+    if len(args.size) != n_axes:
         raise ValueError(
-            f"{alloy.lattice} lattice needs 3 values for --size (Lx Ly Lz), "
-            f"got {len(args.size)}"
-        )
-    if alloy.lattice in lattice.LATTICES_2D and len(args.size) != 2:
-        raise ValueError(
-            f"{alloy.lattice} lattice needs 2 values for --size (Lx Ly), "
+            f"{alloy.lattice} lattice needs {n_axes} values for --size, "
             f"got {len(args.size)}"
         )
 

@@ -41,9 +41,9 @@ def parse_args():
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--alloy", required=True,
                    help="TOML file of elements, composition and pair energies in meV")
-    p.add_argument("--size", type=int, nargs=3, required=True, metavar=("Lx", "Ly", "Lz"),
+    p.add_argument("--size", type=int, nargs="+", required=True, metavar="L",
                    help="number of unit CELLS along each axis; the atom count is this "
-                        "times the lattice's sites per cell")
+                        "times the lattice's sites per cell. L is the value per axis.")
     p.add_argument("--T-start", type=float, required=True,
                    help="start temperature in Kelvin")
     p.add_argument("--T-stop", type=float, required=True,
@@ -115,7 +115,7 @@ def anneal(sizes, T_start, T_stop, n_temps, n_burn, n_sweeps, seed, alloy,
     Parameters
     ----------
     sizes : sequence of int
-        Number of cells along x, y and z. The atom count is this times the lattice's
+        Number of cells along each axis. The atom count is this times the lattice's
         sites per cell.
     T_start, T_stop : float
         Ends of the ladder, in Kelvin.
@@ -141,7 +141,15 @@ def anneal(sizes, T_start, T_stop, n_temps, n_burn, n_sweeps, seed, alloy,
         final configuration; shell_table describes the geometry that was built.
     """
 
-    shell_table = lattice.shell_neighbours(sizes, alloy.n_shells, alloy.lattice)
+    if alloy.lattice in lattice.LATTICES_2D:
+        if alloy.n_shells != 1:
+            raise ValueError(
+                f"{alloy.lattice} lattice supports only 1 interaction shell so far, "
+                f"but the alloy file defines {alloy.n_shells}"
+            )
+        shell_table = lattice.shell_neighbours_2d(sizes)
+    else:
+        shell_table = lattice.shell_neighbours(sizes, alloy.n_shells, alloy.lattice)
     neighbours, shell_of_column = shell_table.table, shell_table.shell_of_column
     N = neighbours.shape[0]
     temperatures = temperature_schedule(T_start, T_stop, n_temps)
@@ -210,6 +218,14 @@ def main():
     """Parse arguments, run the anneal, write the CSV and print a short summary."""
     args = parse_args()
     alloy = alloy_module.load_alloy(args.alloy)
+
+    n_axes = 2 if alloy.lattice in lattice.LATTICES_2D else 3
+    if len(args.size) != n_axes:
+        raise ValueError(
+            f"{alloy.lattice} lattice needs {n_axes} values for --size, "
+            f"got {len(args.size)}"
+        )
+
     t0 = time.perf_counter()
     temperatures, e_mean, e_sq_mean, e_err, acceptance, species, shell_table = anneal(
         args.size, args.T_start, args.T_stop, args.n_temps, args.burn, args.sweeps,
