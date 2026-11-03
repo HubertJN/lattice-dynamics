@@ -41,7 +41,11 @@ def parse_args():
     p.add_argument("--sweeps", type=int, required=True, help="measured sweeps")
     p.add_argument("--burn", type=int, default=1000, help="burn-in sweeps")
     p.add_argument("--seed", type=int, required=True)
-    p.add_argument("--move", choices=list(MOVES), default="any", help="swap proposal")
+    p.add_argument("--move", choices=list(MOVES), default=None,
+                   help="swap proposal (swap dynamics only, default any)")
+    p.add_argument("--dynamics", choices=["swap", "flip"], default="swap",
+                   help="swap conserves composition; flip changes one site's species "
+                        "and does not")
     p.add_argument("--out", required=True, help="output CSV path")
     p.add_argument("--progress", action="store_true", help="show a progress bar")
 
@@ -49,10 +53,17 @@ def parse_args():
     if args.T <= 0:
         p.error("--T must be greater than 0 K")
 
+    if args.dynamics == "flip" and args.move is not None:
+        p.error("--move does not apply to flip dynamics")
+    if args.dynamics == "swap" and args.move is None:
+        args.move = "any"
+    if args.dynamics == "flip":
+        args.move = "flip"
+
     return args
 
 
-def run(sizes, T, n_burn, n_sweeps, seed, alloy, move="any", progress=False):
+def run(sizes, T, n_burn, n_sweeps, seed, alloy, move="any", progress=False, dynamics="swap"):
     """Run one simulation and return per-sweep e and acceptance arrays.
 
     Parameters
@@ -70,9 +81,11 @@ def run(sizes, T, n_burn, n_sweeps, seed, alloy, move="any", progress=False):
     alloy : latdyn.alloy.Alloy
         Elements, composition, lattice and per-shell pair energies in meV per bond.
     move : str
-        Key of MOVES.
+        Key of MOVES. Ignored for flip dynamics.
     progress : bool
         Show a progress bar for the burn-in and measured sweeps.
+    dynamics : {"swap", "flip"}
+        Swap two sites, or change the species on one site.
 
     Returns
     -------
@@ -94,7 +107,7 @@ def run(sizes, T, n_burn, n_sweeps, seed, alloy, move="any", progress=False):
     N = neighbours.shape[0]
     beta = units.beta_from_kelvin(T)
     V = alloy.pair_matrices()
-    move_fn = MOVES[move]
+    move_fn = moves.flip if dynamics == "flip" else MOVES[move]
     rng = np.random.default_rng(seed)
 
     # Swaps exchange touching atoms, so proposals come from the first shell alone even
@@ -107,13 +120,13 @@ def run(sizes, T, n_burn, n_sweeps, seed, alloy, move="any", progress=False):
 
     for _ in tqdm(range(n_burn), desc="burn", disable=not progress):
         energy, _ = sweep.sweep(species, neighbours, shell_of_column, V, beta, energy,
-                                rng, move_fn, move_neighbours)
+                                rng, move_fn, move_neighbours, dynamics=dynamics)
 
     e = np.empty(n_sweeps)
     acceptance = np.empty(n_sweeps)
     for i in tqdm(range(n_sweeps), desc="measure", disable=not progress):
         energy, n_accepted = sweep.sweep(species, neighbours, shell_of_column, V, beta,
-                                         energy, rng, move_fn, move_neighbours)
+                                         energy, rng, move_fn, move_neighbours, dynamics=dynamics)
         e[i] = observables.energy_per_site(energy, N)
         acceptance[i] = n_accepted / N
 
@@ -146,7 +159,7 @@ def main():
     t0 = time.perf_counter()
     e, acceptance, species, shell_table = run(
         args.size, args.T, args.burn, args.sweeps, args.seed, alloy, args.move,
-        progress=args.progress
+        progress=args.progress, dynamics=args.dynamics
     )
     elapsed = time.perf_counter() - t0
     N = shell_table.table.shape[0]
@@ -160,6 +173,7 @@ def main():
         "T_K": args.T,
         **alloy.provenance(species),
         "units": "energy in meV per atom, temperature in K",
+        "dynamics": args.dynamics,
         "move": args.move,
         "seed": args.seed, "burn": args.burn, "sweeps": args.sweeps,
         "latdyn_version": latdyn.__version__,
