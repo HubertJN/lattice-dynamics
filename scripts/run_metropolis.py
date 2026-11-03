@@ -90,9 +90,11 @@ def run(sizes, T, n_burn, n_sweeps, seed, alloy, move="any", progress=False, dyn
     Returns
     -------
     tuple
-        (e, acceptance, species, shell_table). e is meV per atom, one entry per sweep;
-        acceptance is the fraction of proposals accepted; species is the final
-        configuration; shell_table describes the geometry that was built.
+        (table, species, shell_table). table is a DataFrame with one row per measured
+        sweep and columns sweep, e (meV per atom), m (magnetisation, see
+        observables.magnetisation) and acceptance (the fraction of proposals accepted).
+        species is the final configuration; shell_table describes the geometry that was
+        built.
     """
     if len(sizes) == 3:
         shell_table = lattice.shell_neighbours(sizes, alloy.n_shells, alloy.lattice)
@@ -122,27 +124,32 @@ def run(sizes, T, n_burn, n_sweeps, seed, alloy, move="any", progress=False, dyn
         energy, _ = sweep.sweep(species, neighbours, shell_of_column, V, beta, energy,
                                 rng, move_fn, move_neighbours, dynamics=dynamics)
 
+    n_species = V.shape[1]
     e = np.empty(n_sweeps)
+    m = np.empty(n_sweeps)
     acceptance = np.empty(n_sweeps)
     for i in tqdm(range(n_sweeps), desc="measure", disable=not progress):
         energy, n_accepted = sweep.sweep(species, neighbours, shell_of_column, V, beta,
                                          energy, rng, move_fn, move_neighbours, dynamics=dynamics)
         e[i] = observables.energy_per_site(energy, N)
+        m[i] = observables.magnetisation(species, n_species)
         acceptance[i] = n_accepted / N
 
-    return e, acceptance, species, shell_table
-
-
-def write_output(path, e, acceptance, params):
-    """Write the time series as CSV, with the run parameters as # comments."""
-    df = pd.DataFrame({
-        "sweep": np.arange(e.shape[0]),
-        "e_meV": e,
+    table = pd.DataFrame({
+        "sweep": np.arange(n_sweeps),
+        "e": e,
+        "m": m,
         "acceptance": acceptance,
     })
+
+    return table, species, shell_table
+
+
+def write_output(path, table, params):
+    """Write the time series as CSV, with the run parameters as # comments."""
     with open(path, "w") as f:
         f.writelines(f"# {key} = {value}\n" for key, value in params.items())
-        df.to_csv(f, index=False, float_format="%.10g")
+        table.to_csv(f, index=False, float_format="%.10g")
 
 
 def main():
@@ -157,7 +164,7 @@ def main():
         )
 
     t0 = time.perf_counter()
-    e, acceptance, species, shell_table = run(
+    table, species, shell_table = run(
         args.size, args.T, args.burn, args.sweeps, args.seed, alloy, args.move,
         progress=args.progress, dynamics=args.dynamics
     )
@@ -180,7 +187,7 @@ def main():
         "date": datetime.datetime.now(tz=datetime.UTC).isoformat(timespec="seconds"),
         "runtime_s": round(elapsed, 2),
     }
-    write_output(args.out, e, acceptance, params)
+    write_output(args.out, table, params)
     print(f"Wrote {args.sweeps} sweeps to {args.out} in {elapsed:.1f} s")
     rate = (args.burn + args.sweeps) * N / elapsed
     print(f"Performed {rate:.2e} Monte Carlo moves per second")

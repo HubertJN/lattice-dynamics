@@ -121,6 +121,23 @@ def standard_error(e):
     return np.sqrt(2 * tau * e.var(ddof=1) / len(e))
 
 
+def summarise(series):
+    """Return the mean, variance and standard error of the mean of a time series.
+
+    Parameters
+    ----------
+    series : numpy.ndarray, shape (n,)
+        One measurement per sweep.
+
+    Returns
+    -------
+    tuple of float
+        (mean, variance, standard error). The variance is the population variance,
+        mean(x**2) - mean(x)**2, which is what a heat capacity or susceptibility needs.
+    """
+    return series.mean(), series.var(), standard_error(series)
+
+
 def anneal(sizes, T_start, T_stop, n_temps, n_burn, n_sweeps, seed, alloy,
            move="any", progress=False, dynamics="swap"):
     """Anneal one configuration down the temperature ladder.
@@ -150,12 +167,13 @@ def anneal(sizes, T_start, T_stop, n_temps, n_burn, n_sweeps, seed, alloy,
 
     Returns
     -------
-    tuple of numpy.ndarray
-        (temperatures, e_mean, e_sq_mean, e_err, acceptance, species, shell_table). The
-        first five have shape (n_temps,); temperatures are Kelvin and energies meV per
-        atom. e_sq_mean is the mean of the SQUARED energy per atom, so that
-        e_sq_mean - e_mean**2 gives the variance behind the heat capacity. species is the
-        final configuration; shell_table describes the geometry that was built.
+    tuple
+        (table, species, shell_table). table is a DataFrame with one row per
+        temperature and columns T (Kelvin), acceptance, and for each of e (meV per atom)
+        and m (magnetisation, see observables.magnetisation) the columns e_mean, e_var,
+        e_err and m_mean, m_var, m_err: mean, population variance and standard error
+        of the mean. species is the final configuration; shell_table describes the
+        geometry that was built.
     """
 
     if alloy.lattice in lattice.LATTICES_2D:
@@ -181,13 +199,12 @@ def anneal(sizes, T_start, T_stop, n_temps, n_burn, n_sweeps, seed, alloy,
     species = alloy.initial_species(N, rng)
     energy = hamiltonian.total_energy(species, neighbours, shell_of_column, V)
     print(alloy_module.describe_run(alloy, sizes, shell_table))
+    n_species = V.shape[1]
     e = np.empty(n_sweeps)
-    e_mean = np.empty(n_temps)
-    e_sq_mean = np.empty(n_temps)
-    e_err = np.empty(n_temps)
-    acceptance = np.empty(n_temps)
+    m = np.empty(n_sweeps)
+    rows = []
 
-    for k, t in enumerate(tqdm(temperatures, desc="anneal", disable=not progress)):
+    for t in tqdm(temperatures, desc="anneal", disable=not progress):
         beta = units.beta_from_kelvin(t)
         for _ in range(n_burn):
             energy, _ = sweep.sweep(species, neighbours, shell_of_column, V, beta,
@@ -200,37 +217,35 @@ def anneal(sizes, T_start, T_stop, n_temps, n_burn, n_sweeps, seed, alloy,
                                              beta, energy, rng, move_fn, move_neighbours,
                                              dynamics=dynamics)
             e[i] = observables.energy_per_site(energy, N)
+            m[i] = observables.magnetisation(species, n_species)
             total_accepted += n_accepted
 
-        e_mean[k] = e.mean()
-        e_sq_mean[k] = (e**2).mean()
-        e_err[k] = standard_error(e)
-        acceptance[k] = total_accepted / (N * n_sweeps)
+        e_mean, e_var, e_err = summarise(e)
+        m_mean, m_var, m_err = summarise(m)
+        rows.append({
+            "T": t,
+            "e_mean": e_mean, "e_var": e_var, "e_err": e_err,
+            "m_mean": m_mean, "m_var": m_var, "m_err": m_err,
+            "acceptance": total_accepted / (N * n_sweeps),
+        })
     
-    return temperatures, e_mean, e_sq_mean, e_err, acceptance, species, shell_table
+    return pd.DataFrame(rows), species, shell_table
 
 
-def write_output(path, temperatures, e_mean, e_sq_mean, e_err, acceptance, params):
+def write_output(path, table, params):
     """Write the per-temperature summary as CSV, with the run parameters as # comments.
 
     Parameters
     ----------
     path : str
-    temperatures, e_mean, e_sq_mean, e_err, acceptance : numpy.ndarray, shape
-        (n_temps,). Temperatures in Kelvin, energies in meV per atom.
+    table : pandas.DataFrame
+        The summary table from `anneal`, one row per temperature.
     params : dict
         Written as `# key = value` lines above the header.
     """
-    df = pd.DataFrame({
-        "T_K": temperatures,
-        "e_mean_meV": e_mean,
-        "e_sq_mean_meV2": e_sq_mean,
-        "e_err_meV": e_err,
-        "acceptance": acceptance,
-    })
     with open(path, "w") as f:
         f.writelines(f"# {key} = {value}\n" for key, value in params.items())
-        df.to_csv(f, index=False, float_format="%.10g")
+        table.to_csv(f, index=False, float_format="%.10g")
 
 
 def main():
@@ -246,7 +261,7 @@ def main():
         )
 
     t0 = time.perf_counter()
-    temperatures, e_mean, e_sq_mean, e_err, acceptance, species, shell_table = anneal(
+    table, species, shell_table = anneal(
         args.size, args.T_start, args.T_stop, args.n_temps, args.burn, args.sweeps,
         args.seed, alloy, args.move, progress=args.progress,
         dynamics=args.dynamics
@@ -261,7 +276,7 @@ def main():
         "shell_sizes": " ".join(str(z) for z in shell_table.shell_sizes),
         "T_start_K": args.T_start, "T_stop_K": args.T_stop, "n_temps": args.n_temps,
         **alloy.provenance(species),
-        "units": "energy in meV per atom, temperature in K",
+        "units": "energy in meV per atom, variance in meV^2, temperature in K",
         "dynamics": args.dynamics,
         "move": args.move,
         "seed": args.seed, "burn": args.burn, "sweeps": args.sweeps,
@@ -269,7 +284,7 @@ def main():
         "date": datetime.datetime.now(tz=datetime.UTC).isoformat(timespec="seconds"),
         "runtime_s": round(elapsed, 2),
     }
-    write_output(args.out, temperatures, e_mean, e_sq_mean, e_err, acceptance, params)
+    write_output(args.out, table, params)
     print(f"Wrote {args.n_temps} temperatures to {args.out} in {elapsed:.1f} s")
     N = shell_table.table.shape[0]
     rate = (args.burn + args.sweeps) * N * args.n_temps / elapsed
