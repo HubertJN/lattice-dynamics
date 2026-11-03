@@ -60,3 +60,22 @@ def delta_energy_swap(species, neighbours, shell_of_column, V, i, j):
         if n != i and n != j:
             delta += V[s, a, species[n]] - V[s, b, species[n]]
     return delta
+
+
+@njit(cache=True)
+def delta_energy_flip(species, neighbours, shell_of_column, V, i, new_species):
+    """Return the energy change from changing the species on site i to `new_species`."""
+    a = species[i]
+    b = new_species
+
+    if a == b:
+        return 0.0
+
+    delta = 0.0
+    for k in range(neighbours.shape[1]):
+        s = shell_of_column[k]
+        n = neighbours[i, k]
+        if n != i:
+            delta += V[s, b, species[n]] - V[s, a, species[n]]
+
+    return delta
