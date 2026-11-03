@@ -5,11 +5,10 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "latdyn"
 version = "0.1.0"
-description = "Fixed-lattice Monte Carlo: Ising and alloy models, Metropolis and Wang-Landau."
+description = "Fixed-lattice Monte Carlo: Ising and alloy models with Metropolis swap dynamics and annealing."
 requires-python = ">=3.11"
 dependencies = [
     "numpy",
-    "matplotlib",
     "numba",
     "pandas",
     "ipykernel",
@@ -19,6 +18,7 @@ dependencies = [
 dev = [
     "pytest",
     "ruff",
+    "matplotlib",
 ]
 
 [tool.setuptools.packages.find]

@@ -1,6 +1,6 @@
 # lattice-dynamics
 
-This project aims to create a modular, clean implementation of fixed lattice dynamics. The project will build toward a fully implementation of simple cubic, fcc, and bcc lattices with easily interchangable Hamiltonians and dynamics.
+This project aims to create a modular, clean implementation of fixed lattice dynamics. The project will build toward a full implementation of simple cubic, fcc, and bcc lattices with easily interchangeable Hamiltonians and dynamics.
 
 ## Setup
 
@@ -13,7 +13,8 @@ pytest
 
 ## Layout
 
-- `src/latdyn/` - the library: `lattice`, `ising`, `metropolis`, `observables`, `analysis`
-- `scripts/` - programs you run, e.g. `run_metropolis.py`
-- `tests/` - pytest tests, one file per module
+- `src/latdyn/` - the library
+- `scripts/` - programs you run
+- `alloys/` - example alloy definitions (TOML)
+- `tests/` - pytest tests
 - `learning/` - self-study notebooks
