@@ -188,14 +188,14 @@ def describe_run(alloy, lengths, shell_table):
     ----------
     alloy : Alloy
     lengths : sequence of int
-        Number of cells along x, y and z.
+        Number of cells along each axis.
     shell_table : latdyn.lattice.ShellTable
 
     Returns
     -------
     str
     """
-    Lx, Ly, Lz = lengths
+    sizes = " x ".join(str(L) for L in lengths)
     n_sites = shell_table.table.shape[0]
     shells = ", ".join(
         f"d = {d:.4f} (z = {z})"
@@ -205,7 +205,7 @@ def describe_run(alloy, lengths, shell_table):
 
     lines = [
         (f"{elements} on {alloy.lattice}, {shell_table.n_basis} site(s)/cell, "
-         f"{Lx} x {Ly} x {Lz} cells -> {n_sites} atoms"),
+         f"{sizes} cells -> {n_sites} atoms"),
         f"{alloy.n_shells} interaction shell(s): {shells}",
     ]
 
@@ -270,10 +270,10 @@ def load_alloy(path):
         raise ValueError(f"{path}: 'composition' sums to {composition.sum()}, not 1")
 
     lattice = _require(alloy, "lattice", "alloy", path)
-    if lattice not in lattice_module.LATTICES:
+    if lattice not in lattice_module.LATTICES and lattice not in lattice_module.LATTICES_2D:
         raise ValueError(
             f"{path}: unknown lattice {lattice!r}, expected one of "
-            f"{tuple(lattice_module.LATTICES)}"
+            f"{tuple(lattice_module.LATTICES)} or {tuple(lattice_module.LATTICES_2D)}"
         )
 
     units = interactions.get("units", "meV")
