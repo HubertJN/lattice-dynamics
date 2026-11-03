@@ -19,6 +19,7 @@ import time
 
 import numpy as np
 import pandas as pd
+from tqdm import tqdm
 
 import latdyn
 from latdyn import alloy as alloy_module
@@ -54,6 +55,7 @@ def parse_args():
     p.add_argument("--seed", type=int, required=True)
     p.add_argument("--move", choices=list(MOVES), default="any", help="swap proposal")
     p.add_argument("--out", required=True, help="output CSV path")
+    p.add_argument("--progress", action="store_true", help="show a progress bar")
 
     args = p.parse_args()
     if not args.T_stop > 0:
@@ -109,7 +111,7 @@ def standard_error(e):
 
 
 def anneal(sizes, T_start, T_stop, n_temps, n_burn, n_sweeps, seed, alloy,
-           move="any"):
+           move="any", progress=False):
     """Anneal one configuration down the temperature ladder.
 
     Parameters
@@ -130,6 +132,8 @@ def anneal(sizes, T_start, T_stop, n_temps, n_burn, n_sweeps, seed, alloy,
         Elements, composition, lattice and per-shell pair energies in meV per bond.
     move : str
         Key of MOVES.
+    progress : bool
+        Show a progress bar over the temperature ladder.
 
     Returns
     -------
@@ -170,7 +174,7 @@ def anneal(sizes, T_start, T_stop, n_temps, n_burn, n_sweeps, seed, alloy,
     e_err = np.empty(n_temps)
     acceptance = np.empty(n_temps)
 
-    for k, t in enumerate(temperatures):
+    for k, t in enumerate(tqdm(temperatures, desc="anneal", disable=not progress)):
         beta = units.beta_from_kelvin(t)
         for _ in range(n_burn):
             energy, _ = sweep.sweep(species, neighbours, shell_of_column, V, beta,
@@ -229,7 +233,7 @@ def main():
     t0 = time.perf_counter()
     temperatures, e_mean, e_sq_mean, e_err, acceptance, species, shell_table = anneal(
         args.size, args.T_start, args.T_stop, args.n_temps, args.burn, args.sweeps,
-        args.seed, alloy, args.move
+        args.seed, alloy, args.move, progress=args.progress
     )
     elapsed = time.perf_counter() - t0
 

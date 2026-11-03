@@ -17,6 +17,7 @@ import time
 
 import numpy as np
 import pandas as pd
+from tqdm import tqdm
 
 import latdyn
 from latdyn import alloy as alloy_module
@@ -42,6 +43,7 @@ def parse_args():
     p.add_argument("--seed", type=int, required=True)
     p.add_argument("--move", choices=list(MOVES), default="any", help="swap proposal")
     p.add_argument("--out", required=True, help="output CSV path")
+    p.add_argument("--progress", action="store_true", help="show a progress bar")
 
     args = p.parse_args()
     if args.T <= 0:
@@ -50,7 +52,7 @@ def parse_args():
     return args
 
 
-def run(sizes, T, n_burn, n_sweeps, seed, alloy, move="any"):
+def run(sizes, T, n_burn, n_sweeps, seed, alloy, move="any", progress=False):
     """Run one simulation and return per-sweep e and acceptance arrays.
 
     Parameters
@@ -69,6 +71,8 @@ def run(sizes, T, n_burn, n_sweeps, seed, alloy, move="any"):
         Elements, composition, lattice and per-shell pair energies in meV per bond.
     move : str
         Key of MOVES.
+    progress : bool
+        Show a progress bar for the burn-in and measured sweeps.
 
     Returns
     -------
@@ -101,13 +105,13 @@ def run(sizes, T, n_burn, n_sweeps, seed, alloy, move="any"):
     energy = hamiltonian.total_energy(species, neighbours, shell_of_column, V)
     print(alloy_module.describe_run(alloy, sizes, shell_table))
 
-    for _ in range(n_burn):
+    for _ in tqdm(range(n_burn), desc="burn", disable=not progress):
         energy, _ = sweep.sweep(species, neighbours, shell_of_column, V, beta, energy,
                                 rng, move_fn, move_neighbours)
 
     e = np.empty(n_sweeps)
     acceptance = np.empty(n_sweeps)
-    for i in range(n_sweeps):
+    for i in tqdm(range(n_sweeps), desc="measure", disable=not progress):
         energy, n_accepted = sweep.sweep(species, neighbours, shell_of_column, V, beta,
                                          energy, rng, move_fn, move_neighbours)
         e[i] = observables.energy_per_site(energy, N)
@@ -141,7 +145,8 @@ def main():
 
     t0 = time.perf_counter()
     e, acceptance, species, shell_table = run(
-        args.size, args.T, args.burn, args.sweeps, args.seed, alloy, args.move
+        args.size, args.T, args.burn, args.sweeps, args.seed, alloy, args.move,
+        progress=args.progress
     )
     elapsed = time.perf_counter() - t0
     N = shell_table.table.shape[0]
