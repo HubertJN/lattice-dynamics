@@ -81,4 +81,4 @@ def test_energy_stays_consistent_on_an_undersized_box():
 def test_unknown_lattice_is_rejected():
     """An unrecognised lattice name names the ones that are available."""
     with pytest.raises(ValueError, match="unknown lattice"):
-        lattice.shell_neighbours((4, 4, 4), 1, "hexagonal")
+        lattice.shell_neighbours((4, 4, 4), 1, "unknown lattice")
