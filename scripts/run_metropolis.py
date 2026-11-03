@@ -33,9 +33,9 @@ def parse_args():
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--alloy", required=True,
                    help="TOML file of elements, composition and pair energies in meV")
-    p.add_argument("--size", type=int, nargs=3, required=True, metavar=("Lx", "Ly", "Lz"),
+    p.add_argument("--size", type=int, nargs="+", required=True, metavar=("L"),
                    help="number of unit CELLS along each axis; the atom count is this "
-                        "times the lattice's sites per cell")
+                        "times the lattice's sites per cell. L is the value per axis.")
     p.add_argument("--T", type=float, required=True, help="temperature in Kelvin")
     p.add_argument("--sweeps", type=int, required=True, help="measured sweeps")
     p.add_argument("--burn", type=int, default=1000, help="burn-in sweeps")
@@ -77,7 +77,15 @@ def run(sizes, T, n_burn, n_sweeps, seed, alloy, move="any"):
         acceptance is the fraction of proposals accepted; species is the final
         configuration; shell_table describes the geometry that was built.
     """
-    shell_table = lattice.shell_neighbours(sizes, alloy.n_shells, alloy.lattice)
+    if len(sizes) == 3:
+        shell_table = lattice.shell_neighbours(sizes, alloy.n_shells, alloy.lattice)
+    if len(sizes) == 2:
+        if alloy.n_shells != 1:
+            raise ValueError(
+                f"{alloy.lattice} lattice supports only 1 interaction shell so far, "
+                f"but the alloy file defines {alloy.n_shells}"
+            )
+        shell_table = lattice.shell_neighbours_2d(sizes)
     neighbours, shell_of_column = shell_table.table, shell_table.shell_of_column
     N = neighbours.shape[0]
     beta = units.beta_from_kelvin(T)
@@ -123,6 +131,19 @@ def write_output(path, e, acceptance, params):
 def main():
     args = parse_args()
     alloy = alloy_module.load_alloy(args.alloy)
+
+    # size check
+    if alloy.lattice in lattice.LATTICES and len(args.size) != 3:
+        raise ValueError(
+            f"{alloy.lattice} lattice needs 3 values for --size (Lx Ly Lz), "
+            f"got {len(args.size)}"
+        )
+    if alloy.lattice in lattice.LATTICES_2D and len(args.size) != 2:
+        raise ValueError(
+            f"{alloy.lattice} lattice needs 2 values for --size (Lx Ly), "
+            f"got {len(args.size)}"
+        )
+
     t0 = time.perf_counter()
     e, acceptance, species, shell_table = run(
         args.size, args.T, args.burn, args.sweeps, args.seed, alloy, args.move
