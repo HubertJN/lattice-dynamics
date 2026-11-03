@@ -44,6 +44,10 @@ LATTICES = {
                                  [0.5, 0.5, 0.0]])),
 }
 
+LATTICES_2D = {
+    "square": (np.eye(2), np.array([[0.0, 0.0]])),
+}
+
 # Relative tolerance for deciding that two neighbour distances belong to the same shell.
 # For the lattices above every squared distance is an exact multiple of 0.25, so shells
 # are separated by wide exact gaps and this is only insurance.
@@ -116,6 +120,27 @@ def structure(name):
         raise ValueError(f"unknown lattice {name!r}, expected one of {tuple(LATTICES)}")
 
     cell, basis = LATTICES[name]
+
+    return cell, basis
+
+
+def structure_2d(name):
+    """Return (cell, basis) for a named 2D lattice.
+
+    Parameters
+    ----------
+    name : str
+        A key of LATTICES_2D.
+
+    Returns
+    -------
+    tuple of numpy.ndarray
+        The 2x2 cell matrix and the (n_basis, 2) fractional basis positions.
+    """
+    if name not in LATTICES_2D:
+        raise ValueError(f"unknown lattice {name!r}, expected one of {tuple(LATTICES_2D)}")
+
+    cell, basis = LATTICES_2D[name]
 
     return cell, basis
 
@@ -251,5 +276,36 @@ def shell_neighbours(lengths, n_shells=1, name="cubic"):
                         table[i, column] = site_index(
                             x + dx, y + dy, z + dz, Lx, Ly, Lz, bp, n_basis
                         )
+
+    return ShellTable(table, shell_of_column, shell_sizes, shell_distances, n_basis)
+
+
+def shell_neighbours_2d(lengths):
+    """Build the nearest-neighbour table of a periodic square lattice.
+
+    Parameters
+    ----------
+    lengths : sequence of int
+        Number of cells along x and y.
+
+    Returns
+    -------
+    ShellTable
+    """
+    Lx, Ly = (int(length) for length in lengths)
+    offsets = ((-1, 0), (1, 0), (0, -1), (0, 1))
+    n_basis = 1
+    n_sites = n_basis * Lx * Ly
+    z_total = len(offsets)
+    table = np.empty((n_sites, z_total), dtype=np.int64)
+    shell_of_column = np.full(z_total, 0, dtype=np.int64)
+    shell_sizes = np.array([z_total], dtype=np.int64)
+    shell_distances = np.array([1], dtype=float)
+
+    for x in range(Lx):
+        for y in range(Ly):
+            i = site_index(x, y, 0, Lx, Ly, 1)
+            for column, (dx, dy) in enumerate(offsets):
+                table[i, column] = site_index(x + dx, y + dy, 0, Lx, Ly, 1)
 
     return ShellTable(table, shell_of_column, shell_sizes, shell_distances, n_basis)
