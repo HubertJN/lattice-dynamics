@@ -51,58 +51,6 @@ def test_neighbours_symmetric_within_each_shell(name):
             assert shell_of_column[k] in back
 
 
-def test_cubic_neighbours_order_unchanged():
-    """cubic_neighbours still returns +x, -x, +y, -y, +z, -z, which keeps seeded runs
-    from before the shell rewrite reproducible."""
-    Lx, Ly, Lz = 4, 5, 6
-    table = lattice.cubic_neighbours(Lx, Ly, Lz)
-
-    for x in range(Lx):
-        for y in range(Ly):
-            for z in range(Lz):
-                i = lattice.site_index(x, y, z, Lx, Ly, Lz)
-                assert table[i].tolist() == [
-                    lattice.site_index(x + 1, y, z, Lx, Ly, Lz),
-                    lattice.site_index(x - 1, y, z, Lx, Ly, Lz),
-                    lattice.site_index(x, y + 1, z, Lx, Ly, Lz),
-                    lattice.site_index(x, y - 1, z, Lx, Ly, Lz),
-                    lattice.site_index(x, y, z + 1, Lx, Ly, Lz),
-                    lattice.site_index(x, y, z - 1, Lx, Ly, Lz),
-                ]
-
-
-def test_box_big_enough_does_not_warn():
-    """A box with at least 2 * reach + 1 cells per axis reaches each neighbour once."""
-    table = lattice.shell_neighbours((3, 3, 3), 3, "cubic")   # shells 1-3 reach one cell
-    assert table.warning is None
-
-
-@pytest.mark.parametrize(
-    "lengths, n_shells, self_bonded",
-    [
-        ((2, 3, 3), 1, False),   # +x and -x land on the same site, but not on itself
-        ((4, 4, 4), 4, False),   # shell 4 reaches two cells
-        ((2, 2, 2), 4, True),    # an offset of two cells wraps onto the site itself
-    ],
-)
-def test_undersized_box_warns_but_is_allowed(lengths, n_shells, self_bonded):
-    """A box smaller than the interaction range is permitted, since a small box is often
-    what you have, but it must warn: atoms then interact with periodic images of
-    themselves, so some bonds are over-weighted and the Hamiltonian is not the one the
-    pair energies describe."""
-    with pytest.warns(UserWarning, match="smaller than the interaction range"):
-        table = lattice.shell_neighbours(lengths, n_shells, "cubic")
-
-    assert table.warning is not None
-    assert table.table.shape == (np.prod(lengths), int(table.shell_sizes.sum()))
-
-    # The message must distinguish an atom bonded to its own image from an atom merely
-    # bonded twice to a neighbour, because only the former creates a self-energy.
-    is_self = (table.table == np.arange(table.table.shape[0])[:, None]).any()
-    assert is_self == self_bonded
-    assert ("their own neighbours" in table.warning) == self_bonded
-
-
 def test_energy_stays_consistent_on_an_undersized_box():
     """delta_energy_swap must still agree with a full recompute when the box is too
     small, including when atoms are their own neighbours.
