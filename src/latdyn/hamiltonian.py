@@ -10,7 +10,6 @@ shell, in meV per bond. Which shell a neighbour belongs to is given by
 Every function here is jitted so it can be called from jitted sweeps.
 """
 
-import numpy as np
 from numba import njit
 
 
