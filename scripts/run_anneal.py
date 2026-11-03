@@ -67,7 +67,7 @@ def parse_args():
 
 
 def temperature_schedule(T_start, T_stop, n_temps):
-    """Return n_temps temperatures from T_start down to T_stop, geometrically spaced.
+    """Return n_temps temperatures from T_start down to T_stop, linearly spaced.
 
     Parameters
     ----------
@@ -81,7 +81,7 @@ def temperature_schedule(T_start, T_stop, n_temps):
     numpy.ndarray, shape (n_temps,)
         Decreasing, with schedule[0] == T_start and schedule[-1] == T_stop.
     """
-    return np.geomspace(T_start, T_stop, n_temps)
+    return np.linspace(T_start, T_stop, n_temps)
 
 
 def standard_error(e):
