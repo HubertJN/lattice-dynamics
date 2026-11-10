@@ -5,7 +5,7 @@ E = sum over bonds of V[shell of the bond, s_i, s_j]
 State is an integer array of species indices 0..n-1, one per site. V is an
 (n_shells, n, n) stack of symmetric matrices of pair energies, one per coordination
 shell, in meV per bond. Which shell a neighbour belongs to is given by
-`shell_of_column`, from `latdyn.lattice.shell_neighbours`.
+`shell_of_column`, from `latdyn.lattice.shell_neighbours_3d`.
 
 Every function here is jitted so it can be called from jitted sweeps.
 """

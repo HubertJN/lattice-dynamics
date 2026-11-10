@@ -71,7 +71,7 @@ class Alloy:
         """Return the pair energies as one (n_shells, n, n) array in shell order.
 
         This is the form latdyn.hamiltonian expects, indexed by the 0-based
-        `shell_of_column` from latdyn.lattice.shell_neighbours.
+        `shell_of_column` from latdyn.lattice.shell_neighbours_3d.
 
         Returns
         -------
@@ -270,10 +270,10 @@ def load_alloy(path):
         raise ValueError(f"{path}: 'composition' sums to {composition.sum()}, not 1")
 
     lattice = _require(alloy, "lattice", "alloy", path)
-    if lattice not in lattice_module.LATTICES and lattice not in lattice_module.LATTICES_2D:
+    if lattice not in lattice_module.LATTICES_3D and lattice not in lattice_module.LATTICES_2D:
         raise ValueError(
             f"{path}: unknown lattice {lattice!r}, expected one of "
-            f"{tuple(lattice_module.LATTICES)} or {tuple(lattice_module.LATTICES_2D)}"
+            f"{tuple(lattice_module.LATTICES_3D)} or {tuple(lattice_module.LATTICES_2D)}"
         )
 
     units = interactions.get("units", "meV")

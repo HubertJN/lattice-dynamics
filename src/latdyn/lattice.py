@@ -34,7 +34,7 @@ from typing import NamedTuple
 import numpy as np
 
 # Lattice name -> (cell matrix with the cell vectors as rows, fractional basis positions).
-LATTICES = {
+LATTICES_3D = {
     "cubic": (np.eye(3), np.array([[0.0, 0.0, 0.0]])),
     "bcc": (np.eye(3), np.array([[0.0, 0.0, 0.0],
                                  [0.5, 0.5, 0.5]])),
@@ -103,23 +103,23 @@ def site_index(x, y, z, Lx, Ly, Lz, b=0, n_basis=1):
     return ((x * Ly + y) * Lz + z) * n_basis + b
 
 
-def structure(name):
+def structure_3d(name):
     """Return (cell, basis) for a named lattice.
 
     Parameters
     ----------
     name : str
-        A key of LATTICES.
+        A key of LATTICES_3D.
 
     Returns
     -------
     tuple of numpy.ndarray
         The 3x3 cell matrix and the (n_basis, 3) fractional basis positions.
     """
-    if name not in LATTICES:
-        raise ValueError(f"unknown lattice {name!r}, expected one of {tuple(LATTICES)}")
+    if name not in LATTICES_3D:
+        raise ValueError(f"unknown lattice {name!r}, expected one of {tuple(LATTICES_3D)}")
 
-    cell, basis = LATTICES[name]
+    cell, basis = LATTICES_3D[name]
 
     return cell, basis
 
@@ -155,7 +155,7 @@ def _group_by_distance(squared):
     return distinct
 
 
-def shell_offsets(cell, basis, n_shells):
+def shell_offsets_3d(cell, basis, n_shells):
     """Return the neighbour offsets of each basis atom, grouped into shells.
 
     Parameters
@@ -239,7 +239,7 @@ def shell_offsets(cell, basis, n_shells):
             raise ValueError(f"could not resolve {n_shells} shells within a radius of 8 cells")
 
 
-def shell_neighbours(lengths, n_shells=1, name="cubic"):
+def shell_neighbours_3d(lengths, n_shells=1, name="cubic"):
     """Build the neighbour table of a periodic lattice for one or more shells.
 
     Parameters
@@ -249,15 +249,15 @@ def shell_neighbours(lengths, n_shells=1, name="cubic"):
     n_shells : int
         Number of coordination shells to include.
     name : str
-        A key of LATTICES.
+        A key of LATTICES_3D.
 
     Returns
     -------
     ShellTable
     """
     Lx, Ly, Lz = (int(length) for length in lengths)
-    cell, basis = structure(name)
-    offsets, shell_sizes, shell_distances = shell_offsets(cell, basis, n_shells)
+    cell, basis = structure_3d(name)
+    offsets, shell_sizes, shell_distances = shell_offsets_3d(cell, basis, n_shells)
 
     n_basis = basis.shape[0]
     n_sites = n_basis * Lx * Ly * Lz
