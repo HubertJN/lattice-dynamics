@@ -23,12 +23,13 @@ from tqdm import tqdm
 
 import latdyn
 from latdyn import alloy as alloy_module
-from latdyn import analysis, hamiltonian, lattice, moves, observables, sweep, units
+from latdyn import analysis, hamiltonian, lattice, observables, sweeps, units
+from latdyn import dynamics as dynamics_module
 
-# Move name -> jitted proposal function from latdyn.moves.
+# Move name -> jitted proposal function from latdyn.dynamics.
 MOVES = {
-    "any": moves.any_pair,
-    "nn": moves.nearest_neighbour,
+    "any": dynamics_module.any_pair,
+    "nn": dynamics_module.nearest_neighbour,
 }
 
 
@@ -184,17 +185,14 @@ def anneal(sizes, T_start, T_stop, n_temps, n_burn, n_sweeps, seed, alloy,
             )
         shell_table = lattice.shell_neighbours_2d(sizes)
     else:
-        shell_table = lattice.shell_neighbours(sizes, alloy.n_shells, alloy.lattice)
+        shell_table = lattice.shell_neighbours_3d(sizes, alloy.n_shells, alloy.lattice)
     neighbours, shell_of_column = shell_table.table, shell_table.shell_of_column
     N = neighbours.shape[0]
     temperatures = temperature_schedule(T_start, T_stop, n_temps)
     V = alloy.pair_matrices()
-    move_fn = moves.flip if dynamics == "flip" else MOVES[move]
+    move_fn = dynamics_module.flip if dynamics == "flip" else MOVES[move]
+    dyn = dynamics_module.Dynamics(dynamics, move_fn, V.shape[1], shell_table)
     rng = np.random.default_rng(seed)
-
-    # Swaps exchange touching atoms, so proposals come from the first shell alone even
-    # when the energy accounts for further ones. The copy keeps the array contiguous.
-    move_neighbours = np.ascontiguousarray(neighbours[:, :shell_table.shell_sizes[0]])
 
     species = alloy.initial_species(N, rng)
     energy = hamiltonian.total_energy(species, neighbours, shell_of_column, V)
@@ -207,15 +205,15 @@ def anneal(sizes, T_start, T_stop, n_temps, n_burn, n_sweeps, seed, alloy,
     for t in tqdm(temperatures, desc="anneal", disable=not progress):
         beta = units.beta_from_kelvin(t)
         for _ in range(n_burn):
-            energy, _ = sweep.sweep(species, neighbours, shell_of_column, V, beta,
-                                    energy, rng, move_fn, move_neighbours,
-                                    dynamics=dynamics)
+            energy, _ = sweeps.metropolis(
+                species, neighbours, shell_of_column, V, beta, energy, rng, dyn
+            )
 
         total_accepted = 0
         for i in range(n_sweeps):
-            energy, n_accepted = sweep.sweep(species, neighbours, shell_of_column, V,
-                                             beta, energy, rng, move_fn, move_neighbours,
-                                             dynamics=dynamics)
+            energy, n_accepted = sweeps.metropolis(
+                species, neighbours, shell_of_column, V, beta, energy, rng, dyn
+            )
             e[i] = observables.energy_per_site(energy, N)
             m[i] = observables.magnetisation(species, n_species)
             total_accepted += n_accepted

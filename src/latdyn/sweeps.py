@@ -1,19 +1,17 @@
-"""Metropolis sweeps.
+"""Sweep algorithms: one function per algorithm, called as `sweeps.metropolis` and so on.
 
-The move and the energy-change function are passed in as jitted functions, so
-either can be swapped without touching the sweep. A sweep is N proposed moves: swaps of
-two sites (Kawasaki dynamics), or changes of one site to another species (flip dynamics).
+A sweep is N proposed moves. What a move is, and how its energy change is computed, comes
+from a `latdyn.dynamics.Dynamics`, which has already checked that the pieces fit together.
+
+metropolis   accept each move with probability min(1, exp(-beta dE))
 """
 
 import numpy as np
 from numba import njit
 
-from latdyn import hamiltonian
 
-
-def sweep(species, neighbours, shell_of_column, V, beta, energy, rng, move,
-          move_neighbours=None, delta_fn=None, dynamics="swap"):
-    """Run one sweep in place and return (new_energy, n_accepted).
+def metropolis(species, neighbours, shell_of_column, V, beta, energy, rng, dynamics):
+    """Run one Metropolis sweep in place and return (new_energy, n_accepted).
 
     Parameters
     ----------
@@ -30,51 +28,42 @@ def sweep(species, neighbours, shell_of_column, V, beta, energy, rng, move,
     energy : float
         Energy of the configuration on entry.
     rng : numpy.random.Generator
-    move : jitted function
-        A proposal from latdyn.moves.
-    move_neighbours : numpy.ndarray of int, shape (N, z_move), optional
-        The table the proposal samples from, defaulting to `neighbours`. Kawasaki
-        dynamics passes the nearest-neighbour shell alone, as a contiguous array.
-    delta_fn : jitted function, optional
-        delta_fn(species, neighbours, shell_of_column, V, i, x) -> energy change of the
-        proposal, where x is the partner site for a swap or the new species for a flip.
-        Defaults to the delta of `dynamics`.
-    dynamics : {"swap", "flip"}
-        "swap" exchanges the species on two sites and conserves composition. "flip"
-        changes the species on one site and needs a flip move from latdyn.moves.
+    dynamics : latdyn.dynamics.Dynamics
+        The kind of move, its proposal, its energy change and the table the proposal
+        samples from. Its `n_species` must match the species count of `V`, and its
+        geometry the length of `species`.
+
+    Raises
+    ------
+    ValueError
+        If `dynamics.n_species` differs from the species count of `V`, or `dynamics` was
+        built for a lattice with a different number of sites than `species`.
     """
-    if dynamics == "swap":
-        is_flip = False
-        if delta_fn is None:
-            delta_fn = hamiltonian.delta_energy_swap
-    elif dynamics == "flip":
-        is_flip = True
-        if delta_fn is None:
-            delta_fn = hamiltonian.delta_energy_flip
-    else:
-        raise ValueError(f"dynamics must be 'swap' or 'flip', got {dynamics!r}")
-
     n_species = V.shape[1]
-    if is_flip and n_species < 2:
-        raise ValueError("flip dynamics needs at least 2 species")
-
-    if move_neighbours is None:
-        move_neighbours = neighbours
+    if dynamics.n_species != n_species:
+        raise ValueError(
+            f"dynamics was built for {dynamics.n_species} species but V has {n_species}"
+        )
+    if dynamics.move_neighbours.shape[0] != species.shape[0]:
+        raise ValueError(
+            f"dynamics was built for {dynamics.move_neighbours.shape[0]} sites but species "
+            f"has {species.shape[0]}"
+        )
 
     n = species.shape[0]
     sites = rng.integers(0, n, size=n)
     u = rng.random(n)
     log_u = np.log(rng.random(n))
-    delta_total, n_accepted = perform_sweep(
-        species, neighbours, shell_of_column, V, beta, sites, u, log_u, move,
-        move_neighbours, delta_fn, n_species, is_flip
+    delta_total, n_accepted = metropolis_kernel(
+        species, neighbours, shell_of_column, V, beta, sites, u, log_u, dynamics.move,
+        dynamics.move_neighbours, dynamics.delta_fn, n_species, dynamics.is_flip
     )
     return energy + delta_total, n_accepted
 
 
 @njit(cache=True)
-def perform_sweep(species, neighbours, shell_of_column, V, beta, sites, u, log_u, move,
-                  move_neighbours, delta_fn, n_species, is_flip):
+def metropolis_kernel(species, neighbours, shell_of_column, V, beta, sites, u, log_u,
+                      move, move_neighbours, delta_fn, n_species, is_flip):
     """Propose and test one move per entry of `sites`; return (total dE, accepted)."""
     delta_total = 0.0
     n_accepted = 0
