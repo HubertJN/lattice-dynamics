@@ -1,14 +1,10 @@
-"""Run Kawasaki (swap) Metropolis on a cubic lattice and write a time series to CSV.
+"""Run Metropolis on a cubic lattice and write a per-sweep time series to CSV.
 
-Temperature is in Kelvin and pair energies come from the alloy file in meV per bond, so
-the recorded energies are meV per atom.
+Temperature in kelvin, energies in meV per atom.
 
-Usage
------
+Usage:
     python scripts/run_metropolis.py --alloy alloys/example_binary.toml --T 900 \
         --size 8 8 8 --sweeps 10000 --seed 1 --out out.csv
-    python scripts/run_metropolis.py --alloy alloys/example_quaternary.toml --T 1200 \
-        --size 8 8 8 --sweeps 10000 --seed 1 --move nn --out out.csv
 """
 
 import argparse
@@ -65,37 +61,10 @@ def parse_args():
 
 
 def run(sizes, T, n_burn, n_sweeps, seed, alloy, move="any", progress=False, dynamics="swap"):
-    """Run one simulation and return per-sweep e and acceptance arrays.
+    """Run one simulation; return (table, species, shell_table).
 
-    Parameters
-    ----------
-    sizes : sequence of int
-        Number of cells along x, y and z. The atom count is this times the lattice's
-        sites per cell.
-    T : float
-        Temperature in Kelvin.
-    n_burn : int
-        Sweeps discarded before measuring.
-    n_sweeps : int
-        Measured sweeps.
-    seed : int
-    alloy : latdyn.alloy.Alloy
-        Elements, composition, lattice and per-shell pair energies in meV per bond.
-    move : str
-        Key of MOVES. Ignored for flip dynamics.
-    progress : bool
-        Show a progress bar for the burn-in and measured sweeps.
-    dynamics : {"swap", "flip"}
-        Swap two sites, or change the species on one site.
-
-    Returns
-    -------
-    tuple
-        (table, species, shell_table). table is a DataFrame with one row per measured
-        sweep and columns sweep, e (meV per atom), m (magnetisation, see
-        observables.magnetisation) and acceptance (the fraction of proposals accepted).
-        species is the final configuration; shell_table describes the geometry that was
-        built.
+    `table` has one row per measured sweep: sweep, e (meV per atom), m (magnetisation) and
+    acceptance.
     """
     if len(sizes) == 3:
         shell_table = lattice.shell_neighbours_3d(sizes, alloy.n_shells, alloy.lattice)

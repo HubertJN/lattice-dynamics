@@ -1,7 +1,4 @@
-"""Sweep algorithms: one function per algorithm, called as `sweeps.metropolis` and so on.
-
-A sweep is N proposed moves. What a move is, and how its energy change is computed, comes
-from a `latdyn.model.Model`, which has already checked that the pieces fit together.
+"""Sweep algorithms over a `latdyn.model.Model`. A sweep is N proposed moves.
 
 metropolis              accept each move with probability min(1, exp(-beta dE))
 reversible_tempering    Metropolis sweeps with moves along a ladder of temperatures
@@ -13,26 +10,7 @@ from numba import njit
 
 
 def metropolis(species, beta, energy, rng, model):
-    """Run one Metropolis sweep in place and return (new_energy, n_accepted).
-
-    Parameters
-    ----------
-    species : numpy.ndarray of int, shape (N,)
-        Configuration, modified in place.
-    beta : float
-        Inverse temperature.
-    energy : float
-        Energy of the configuration on entry.
-    rng : numpy.random.Generator
-    model : latdyn.model.Model
-        Geometry, pair energies, and the kind of move with its proposal and energy change.
-        Its lattice must have as many sites as `species` has entries.
-
-    Raises
-    ------
-    ValueError
-        If `model` was built for a lattice with a different number of sites than `species`.
-    """
+    """Run one Metropolis sweep on `species` in place; return (new_energy, n_accepted)."""
     if model.n_sites != species.shape[0]:
         raise ValueError(
             f"model was built for {model.n_sites} sites but species has {species.shape[0]}"
@@ -73,52 +51,13 @@ def metropolis_kernel(species, neighbours, shell_of_column, V, beta, sites, u, l
 
 
 def reversible_tempering(species, energy, rng, model, r, beta_r, g_r, rate=1):
-    """Run one simulated-tempering step and return (energies, new_r, n_accepted).
+    """Run one simulated-tempering step; return (energies, new_r, n_accepted).
 
-    A step is `rate` Metropolis sweeps at the current inverse temperature, followed by one
-    attempt to move to a neighbouring rung of the ladder. The energy and the accepted-move
-    count of every sweep are returned, so the outputs of consecutive steps can be
-    concatenated into a trajectory.
+    A step is `rate` Metropolis sweeps at beta_r[r], then one attempt to move to a
+    neighbouring rung, accepted with weight exp(-beta_r E + g_r). `energies` and
+    `n_accepted` hold one entry per sweep, all run at the rung passed in.
 
-    Adapted from Sakai and Hukushima, arXiv:1601.04286, and Nishikawa and Hukushima,
-    arXiv:2610.08598.
-
-    Parameters
-    ----------
-    species : numpy.ndarray of int, shape (N,)
-        Configuration, modified in place.
-    energy : float
-        Energy of the configuration on entry.
-    rng : numpy.random.Generator
-    model : latdyn.model.Model
-        Geometry, pair energies, and the kind of move with its proposal and energy change.
-        Its lattice must have as many sites as `species` has entries.
-    r : int
-        Index of the current rung, 0 <= r < R.
-    beta_r : numpy.ndarray of float, shape (R,)
-        Inverse temperature of each rung, ordered so that rungs r and r + 1 are neighbours.
-    g_r : numpy.ndarray of float, shape (R,)
-        Weight of each rung, the bias that keeps the rungs equally visited. The ideal
-        choice is g_r = -ln Z(beta_r), defined up to an additive constant.
-    rate : int
-        Number of `metropolis` sweeps between rung moves, at least 1.
-
-    Returns
-    -------
-    tuple
-        (energies, r, n_accepted). `energies` is a float array of shape (rate,) holding the
-        energy after each sweep, the last entry being the energy of `species` on exit.
-        `r` is the rung after the move, which equals the input if the move was rejected.
-        `n_accepted` is an int array of shape (rate,) holding the number of accepted
-        configuration moves in each sweep. All `rate` sweeps ran at the rung passed in, not
-        the one returned.
-
-    Raises
-    ------
-    ValueError
-        If `beta_r` and `g_r` differ in length, the ladder has fewer than 2 rungs, `r` is
-        not a valid rung, `rate` is less than 1, or `model` was built for a lattice with a
-        different number of sites than `species`.
+    Sakai and Hukushima, arXiv:1601.04286; Nishikawa and Hukushima, arXiv:2610.08598.
     """
 
     if model.n_sites != species.shape[0]:
@@ -173,57 +112,13 @@ def reversible_tempering(species, energy, rng, model, r, beta_r, g_r, rate=1):
 
 def nonreversible_tempering(species, energy, rng, model, r, eps, beta_r, g_r, delta,
                             rate=1):
-    """Run one lifted (nonreversible) tempering step; return (energies, r, eps, n_accepted).
+    """Run one lifted tempering step; return (energies, new_r, new_eps, n_accepted).
 
-    The same step as `reversible_tempering`, with a direction variable eps in {-1, +1}.
+    As `reversible_tempering`, with a direction eps in {-1, +1}: a move towards r + eps is
+    proposed with probability (1 + delta) / 2, |delta| <= 1, and a rejected move may flip
+    eps. delta = 0 recovers the reversible step.
 
-    Adapted from Sakai and Hukushima, arXiv:1601.04286, and J. Phys.: Conf. Ser. 750,
-    012013 (2016).
-
-    With delta = 0 the step is distributed as `reversible_tempering`. Two runs agree
-    trajectory by trajectory only if both consume random numbers in the same order,
-    otherwise compare them statistically.
-
-    Parameters
-    ----------
-    species : numpy.ndarray of int, shape (N,)
-        Configuration, modified in place.
-    energy : float
-        Energy of the configuration on entry.
-    rng : numpy.random.Generator
-    model : latdyn.model.Model
-        Geometry, pair energies, and the kind of move with its proposal and energy change.
-        Its lattice must have as many sites as `species` has entries.
-    r : int
-        Index of the current rung, 0 <= r < R.
-    eps : int
-        Current direction, -1 or +1.
-    beta_r : numpy.ndarray of float, shape (R,)
-        Inverse temperature of each rung, ordered so that rungs r and r + 1 are neighbours.
-    g_r : numpy.ndarray of float, shape (R,)
-        Weight of each rung, the bias that keeps the rungs equally visited. The ideal
-        choice is g_r = -ln Z(beta_r), defined up to an additive constant.
-    delta : float
-        Strength of the directional bias, |delta| <= 1. Zero restores detailed balance.
-    rate : int
-        Number of `metropolis` sweeps between rung moves, at least 1.
-
-    Returns
-    -------
-    tuple
-        (energies, r, eps, n_accepted). `energies` is a float array of shape (rate,) holding
-        the energy after each sweep, the last entry being the energy of `species` on exit.
-        `r` and `eps` are the rung and direction after the move. `n_accepted` is an int
-        array of shape (rate,) holding the number of accepted configuration moves in each
-        sweep. All `rate` sweeps ran at the rung and direction passed in, not the ones
-        returned.
-
-    Raises
-    ------
-    ValueError
-        If `beta_r` and `g_r` differ in length, the ladder has fewer than 2 rungs, `r` is
-        not a valid rung, `eps` is not -1 or +1, `|delta| > 1`, `rate` is less than 1, or
-        `model` was built for a lattice with a different number of sites than `species`.
+    Sakai and Hukushima, arXiv:1601.04286; J. Phys.: Conf. Ser. 750, 012013 (2016).
     """
 
     def _select_l(r, eps):

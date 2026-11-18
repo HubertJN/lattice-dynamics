@@ -1,13 +1,6 @@
-"""Pair-interaction Hamiltonian on a fixed lattice.
+"""Pair-interaction Hamiltonian E = sum over bonds of V[shell, s_i, s_j], jitted.
 
-E = sum over bonds of V[shell of the bond, s_i, s_j]
-
-State is an integer array of species indices 0..n-1, one per site. V is an
-(n_shells, n, n) stack of symmetric matrices of pair energies, one per coordination
-shell, in meV per bond. Which shell a neighbour belongs to is given by
-`shell_of_column`, from `latdyn.lattice.shell_neighbours_3d`.
-
-Every function here is jitted so it can be called from jitted sweeps.
+V is an (n_shells, n, n) stack of symmetric pair-energy matrices.
 """
 
 from numba import njit
@@ -15,10 +8,7 @@ from numba import njit
 
 @njit(cache=True)
 def total_energy(species, neighbours, shell_of_column, V):
-    """Return the total energy of a configuration.
-
-    Each bond is visited from both ends, so the sum is halved.
-    """
+    """Return the total energy; each bond is visited from both ends, so the sum is halved."""
     bond_sum = 0.0
     for i in range(neighbours.shape[0]):
         a = species[i]
@@ -29,20 +19,10 @@ def total_energy(species, neighbours, shell_of_column, V):
 
 @njit(cache=True)
 def delta_energy_swap(species, neighbours, shell_of_column, V, i, j):
-    """Return the energy change from swapping the species on sites i and j.
+    """Return the energy change from swapping the species on any two sites i and j.
 
-    Works for any pair of sites, neighbouring or not. Bonds between i and j
-    themselves are unchanged by the swap (V is symmetric), so they are skipped.
-
-    One shell lookup serves both halves of the sum because column k is the same offset
-    from i as it is from j, and so belongs to the same shell.
-
-    Three kinds of bond are skipped, each because the swap leaves the total unchanged:
-    the i-j bond itself, since V is symmetric; and the self-bonds i-i and j-j, which a
-    box too small for its interaction range creates. The self-bonds move from V[a, a] to
-    V[b, b] at site i and back again at site j, so their contributions cancel and the
-    correct delta from them is zero. Skipping them keeps this function consistent with
-    total_energy even on an undersized box.
+    The i-j bond and the self-bonds of an undersized box are unchanged by a swap, so
+    they are skipped.
     """
     a = species[i]
     b = species[j]

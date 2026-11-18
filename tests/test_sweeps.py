@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from latdyn import hamiltonian, lattice, model, sweeps
+from latdyn import hamiltonian, lattice, model, sweeps, weights
 
 # Ising model: species 0 is spin -1 and species 1 is spin +1. The energy
 # E = -J sum_<ij> s_i s_j becomes a single-shell pair-energy matrix V[0, a, b] = -J s_a s_b.
@@ -19,8 +19,7 @@ SWAP_MOVES = {"any_pair": model.any_pair, "nearest_neighbour": model.nearest_nei
 
 @pytest.mark.parametrize("move", list(SWAP_MOVES))
 def test_swaps_conserve_composition_and_energy(move):
-    """Swaps never change how many sites hold each species, and the running energy a
-    sweep returns always equals the energy of the configuration recomputed from scratch."""
+    """Swaps conserve composition, and the running energy matches a full recompute."""
     shells = lattice.shell_neighbours_3d((4, 4, 4), 1, "cubic")
     mdl = model.Model("swap", SWAP_MOVES[move], V_ISING, shells)
 
@@ -77,13 +76,8 @@ def log_partition_function(energies, beta):
 
 
 def blocked_mean(values, mask=None):
-    """Return the mean of `values` and its blocking standard error.
-
-    The samples are cut into N_BLOCKS consecutive blocks. Block means are close to
-    independent when blocks are much longer than the autocorrelation time, so their
-    spread gives the standard error. With `mask`, each block averages only the samples
-    where `mask` is True.
-    """
+    """Return the mean of `values` and its standard error over N_BLOCKS blocks, averaging
+    only where `mask` is True if given."""
     values = values.reshape(N_BLOCKS, BLOCK_LENGTH)
     if mask is None:
         block_means = values.mean(axis=1)
@@ -104,8 +98,7 @@ def ising_flip_model():
 
 
 def test_metropolis_mean_energy_matches_enumeration():
-    """The Metropolis estimate of <E> agrees with the exact sum within 4 blocking
-    standard errors."""
+    """Metropolis <E> matches the exact sum within 4 blocking standard errors."""
     beta = 0.4
     shells, mdl, rng, species, energy = ising_flip_model()
     exact = exact_mean_energy(all_energies(shells), beta)
@@ -170,9 +163,8 @@ TEMPERING = {
 
 @pytest.mark.parametrize("sampler", list(TEMPERING))
 def test_tempering_matches_enumeration(sampler):
-    """With exact weights, each rung is visited a third of the time and the mean energy
-    on each rung agrees with the exact <E> at its beta, both within 4 blocking standard
-    errors."""
+    """With exact weights, each rung gets a third of the time and its exact <E>, both
+    within 4 blocking standard errors."""
     shells, mdl, rng, species, energy = ising_flip_model()
     energies = all_energies(shells)
     g_r = np.array([-log_partition_function(energies, beta) for beta in BETA_R])
@@ -195,3 +187,29 @@ def test_tempering_matches_enumeration(sampler):
         assert abs(mc_mean - exact) < 4 * std_error, (
             f"rung {r}: exact {exact:.4f}, {sampler} {mc_mean:.4f} +- {std_error:.4f}"
         )
+
+
+# Weight estimation
+
+
+@pytest.mark.parametrize("sampler", ["reversible", "nonreversible_delta_0.5"])
+def test_thermo_integrator_converges_to_enumeration(sampler):
+    """From g_r = 0, re-estimating g_r after each stage converges to the exact weights.
+    The tolerance covers trapezoid error (~0.01) and noise (~0.03); g_r = 0 is 1.8 off."""
+    shells, mdl, rng, species, energy = ising_flip_model()
+    energies = all_energies(shells)
+    exact = np.array([-log_partition_function(energies, beta) for beta in BETA_R])
+    exact -= exact[0]
+
+    g_r = np.zeros(len(BETA_R))
+    samples, rungs = [], []
+    for _ in range(5):
+        stage_samples, stage_rungs = TEMPERING[sampler](
+            species, energy, rng, mdl, BETA_R, g_r, 4_000
+        )
+        energy = stage_samples[-1]
+        samples.append(stage_samples)
+        rungs.append(stage_rungs)
+        g_r = weights.thermo_integrator(BETA_R, np.concatenate(samples), np.concatenate(rungs))
+
+    assert np.allclose(g_r, exact, atol=0.1), f"estimated {g_r}, exact {exact}"

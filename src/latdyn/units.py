@@ -1,12 +1,4 @@
-"""Physical units.
-
-Convention
-----------
-- Pair energies in `V` are meV per bond.
-- Temperatures are Kelvin.
-- `total_energy` sums bond energies, so it returns meV, and `energy_per_site` returns
-  meV per atom.
-"""
+"""Physical units: energies in meV (V per bond), temperatures in kelvin."""
 
 # CODATA: k_B = 8.617333262e-5 eV/K.
 K_B = 8.617333262e-2
@@ -14,17 +6,7 @@ K_B = 8.617333262e-2
 
 
 def beta_from_kelvin(T_kelvin):
-    """Return the inverse statistical temperature in 1/meV for T_kelvin.
-
-    Parameters
-    ----------
-    T_kelvin : float
-        Temperature in Kelvin. Must be positive.
-
-    Returns
-    -------
-    float
-    """
+    """Return beta = 1 / (k_B T) in 1/meV for a positive temperature in kelvin."""
     if T_kelvin <= 0:
         raise ValueError(f"Temperature must be positive, got {T_kelvin} K")
 

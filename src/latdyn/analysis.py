@@ -1,24 +1,11 @@
-"""Post-processing of Monte Carlo time series.
-
-All functions take 1D numpy arrays of measurements taken once per sweep.
-"""
+"""Post-processing of 1D Monte Carlo time series, one measurement per sweep."""
 
 
 import numpy as np
 
 
 def autocorrelation(x):
-    """Return the normalised autocorrelation function of a time series.
-
-    Parameters
-    ----------
-    x : numpy.ndarray, shape (n,)
-
-    Returns
-    -------
-    numpy.ndarray, shape (n,)
-        acf[0] == 1.
-    """
+    """Return the autocorrelation function of a time series, normalised so acf[0] = 1."""
     x = x - x.mean()
     n = len(x)
     f = np.fft.rfft(x, n=2*n)
@@ -29,19 +16,7 @@ def autocorrelation(x):
 
 
 def integrated_autocorrelation_time(acf, c=5):
-    """Return tau_int using a self-consistent window (stop at the first w >= c * tau).
-
-    Parameters
-    ----------
-    acf : numpy.ndarray
-        Output of autocorrelation().
-    c : float
-        Window constant.
-
-    Returns
-    -------
-    float
-    """
+    """Return tau_int from `autocorrelation` output, summing up to the first w >= c * tau."""
     tau = 0.5
     for w in range(1, len(acf)):
         tau += acf[w]

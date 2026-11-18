@@ -1,14 +1,9 @@
 """Simulated annealing of a fixed-composition alloy on a cubic lattice.
 
-Walks a geometric temperature ladder downward in Kelvin, carrying ONE configuration
-through the whole descent, and writes a per-temperature summary to CSV.
+Carries one configuration down a linear temperature ladder in kelvin and writes a
+per-temperature summary to CSV, with energies in meV per atom.
 
-Pair energies come from the alloy file in meV per bond, so the recorded energies are
-meV per atom. Because swaps conserve composition, this anneals configurational order at
-fixed composition (ordering or phase separation), not magnetisation.
-
-Usage
------
+Usage:
     python scripts/run_anneal.py --alloy alloys/example_binary.toml --size 8 8 8 \
         --T-start 1500 --T-stop 300 --n-temps 24 --burn 500 --sweeps 2000 --seed 1 \
         --move nn --out anneal.csv
@@ -34,12 +29,7 @@ MOVES = {
 
 
 def parse_args():
-    """Parse the command line and return the namespace.
-
-    Returns
-    -------
-    argparse.Namespace
-    """
+    """Parse the command line and return the namespace."""
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--alloy", required=True,
                    help="TOML file of elements, composition and pair energies in meV")
@@ -81,35 +71,12 @@ def parse_args():
 
 
 def temperature_schedule(T_start, T_stop, n_temps):
-    """Return n_temps temperatures from T_start down to T_stop, linearly spaced.
-
-    Parameters
-    ----------
-    T_start, T_stop : float
-        First and last temperature. Both must be positive, with T_start > T_stop.
-    n_temps : int
-        Number of rungs, at least 2.
-
-    Returns
-    -------
-    numpy.ndarray, shape (n_temps,)
-        Decreasing, with schedule[0] == T_start and schedule[-1] == T_stop.
-    """
+    """Return n_temps temperatures from T_start down to T_stop, linearly spaced."""
     return np.linspace(T_start, T_stop, n_temps)
 
 
 def standard_error(e):
-    """Return the standard error of the mean of a correlated time series.
-
-    Parameters
-    ----------
-    e : numpy.ndarray, shape (n,)
-        One measurement per sweep.
-
-    Returns
-    -------
-    float
-    """
+    """Return the standard error of the mean of a correlated time series."""
 
     # A fully frozen chain gives a constant series, which has no autocorrelation
     # function: autocorrelation() would divide 0 by 0 and return nan.
@@ -123,58 +90,16 @@ def standard_error(e):
 
 
 def summarise(series):
-    """Return the mean, variance and standard error of the mean of a time series.
-
-    Parameters
-    ----------
-    series : numpy.ndarray, shape (n,)
-        One measurement per sweep.
-
-    Returns
-    -------
-    tuple of float
-        (mean, variance, standard error). The variance is the population variance,
-        mean(x**2) - mean(x)**2, which is what a heat capacity or susceptibility needs.
-    """
+    """Return (mean, population variance, standard error) of a time series."""
     return series.mean(), series.var(), standard_error(series)
 
 
 def anneal(sizes, T_start, T_stop, n_temps, n_burn, n_sweeps, seed, alloy,
            move="any", progress=False, dynamics="swap"):
-    """Anneal one configuration down the temperature ladder.
+    """Anneal one configuration down the ladder; return (table, species, shell_table).
 
-    Parameters
-    ----------
-    sizes : sequence of int
-        Number of cells along each axis. The atom count is this times the lattice's
-        sites per cell.
-    T_start, T_stop : float
-        Ends of the ladder, in Kelvin.
-    n_temps : int
-        Number of rungs.
-    n_burn : int
-        Sweeps discarded at EACH temperature, after the temperature changes.
-    n_sweeps : int
-        Measured sweeps at each temperature.
-    seed : int
-    alloy : latdyn.alloy.Alloy
-        Elements, composition, lattice and per-shell pair energies in meV per bond.
-    move : str
-        Key of MOVES. Ignored for flip dynamics.
-    progress : bool
-        Show a progress bar over the temperature ladder.
-    dynamics : {"swap", "flip"}
-        Swap two sites, or change the species on one site.
-
-    Returns
-    -------
-    tuple
-        (table, species, shell_table). table is a DataFrame with one row per
-        temperature and columns T (Kelvin), acceptance, and for each of e (meV per atom)
-        and m (magnetisation, see observables.magnetisation) the columns e_mean, e_var,
-        e_err and m_mean, m_var, m_err: mean, population variance and standard error
-        of the mean. species is the final configuration; shell_table describes the
-        geometry that was built.
+    `table` has one row per temperature: T, acceptance, and mean, variance and error of e
+    (meV per atom) and m (magnetisation). `n_burn` sweeps are discarded at each temperature.
     """
 
     if alloy.lattice in lattice.LATTICES_2D:
@@ -231,16 +156,7 @@ def anneal(sizes, T_start, T_stop, n_temps, n_burn, n_sweeps, seed, alloy,
 
 
 def write_output(path, table, params):
-    """Write the per-temperature summary as CSV, with the run parameters as # comments.
-
-    Parameters
-    ----------
-    path : str
-    table : pandas.DataFrame
-        The summary table from `anneal`, one row per temperature.
-    params : dict
-        Written as `# key = value` lines above the header.
-    """
+    """Write the summary table as CSV, with `params` as `# key = value` lines above it."""
     with open(path, "w") as f:
         f.writelines(f"# {key} = {value}\n" for key, value in params.items())
         table.to_csv(f, index=False, float_format="%.10g")

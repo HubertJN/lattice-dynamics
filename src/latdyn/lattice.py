@@ -1,32 +1,11 @@
-"""Lattice geometry with periodic boundaries.
+"""Periodic lattice geometry: neighbour tables grouped into coordination shells.
 
-A structure is a cell matrix plus a set of fractional basis positions. Simple cubic, bcc
-and fcc all use the conventional cubic cell, with 1, 2 and 4 sites in it respectively, so
-the simulation box stays a cube and ordered superstructures such as B2, L1_2 and L1_0 are
-commensurate with any integer number of cells.
+The box is Lx x Ly x Lz cells of the conventional cubic cell (1, 2 or 4 sites for sc, bcc,
+fcc). Site (x, y, z, b) has flat index ((x * Ly + y) * Lz + z) * n_basis + b. Distances
+are in units of the cubic lattice constant.
 
-Knows only which site neighbours which, and at what distance. Knows nothing about species
-or energies.
-
-Conventions
------------
-- The box is Lx x Ly x Lz CELLS, so N = n_basis * Lx * Ly * Lz SITES.
-- A site is a cell (x, y, z) plus a basis index b; its flat index is
-  ((x * Ly + y) * Lz + z) * n_basis + b, with each cell coordinate wrapped periodically.
-- The Cartesian displacement from basis atom b to basis atom b' in a cell offset dn is
-  (dn + f_b' - f_b) @ cell. It depends only on the cell *difference*, which is why one
-  neighbour table serves every cell.
-- Neighbours are grouped into shells of equal distance, shell 1 being nearest neighbour.
-  Columns of the table are ordered shell by shell; `shell_of_column` gives the 0-based
-  shell of each column, so the alloy file's `shell = 1` indexes V[0].
-- Distances are used only to sort neighbours into shells. The lattice parameter never
-  enters the energy, so `cell` is in units of the cubic lattice constant.
-- A box with L >= 2 * max|dn| + 1 on every axis reaches each neighbour by exactly one
-  offset; shells 1-3 of a cubic lattice need L >= 3. Smaller boxes are allowed but warn,
-  because an atom then interacts with periodic images of itself: some bonds are counted
-  more than once, and in a very small box an atom becomes its own neighbour. The energy
-  stays self-consistent either way, so a run is reproducible, but it samples a
-  Hamiltonian with over-weighted bonds rather than the one the pair energies describe.
+A box smaller than 2 * max|dn| + 1 cells on an axis lets a site see periodic images of
+itself, so bonds are over-counted; shells 1-3 of a cubic lattice need L >= 3.
 """
 
 from typing import NamedTuple
@@ -55,21 +34,8 @@ SHELL_TOL = 1e-9
 
 
 class ShellTable(NamedTuple):
-    """Neighbour table for one or more coordination shells.
-
-    Attributes
-    ----------
-    table : numpy.ndarray of int64, shape (N, z_total)
-        Row i holds the neighbours of site i, ordered shell by shell.
-    shell_of_column : numpy.ndarray of int64, shape (z_total,)
-        The 0-based shell each column belongs to, for indexing a (n_shells, n, n) V.
-    shell_sizes : numpy.ndarray of int64, shape (n_shells,)
-        Coordination number of each shell.
-    shell_distances : numpy.ndarray, shape (n_shells,)
-        Neighbour distance of each shell, in units of the cubic lattice constant.
-    n_basis : int
-        Sites per cell.
-    """
+    """Neighbour table: row i lists the neighbours of site i shell by shell, and
+    `shell_of_column` gives the 0-based shell of each column, for indexing V."""
 
     table: np.ndarray
     shell_of_column: np.ndarray
@@ -79,23 +45,7 @@ class ShellTable(NamedTuple):
 
 
 def site_index(x, y, z, Lx, Ly, Lz, b=0, n_basis=1):
-    """Return the flat index of basis atom b in cell (x, y, z), wrapping the cell.
-
-    Parameters
-    ----------
-    x, y, z : int
-        Cell coordinates; may be outside [0, L) along each axis and are wrapped.
-    Lx, Ly, Lz : int
-        Number of cells along x, y and z.
-    b : int
-        Basis index within the cell.
-    n_basis : int
-        Sites per cell.
-
-    Returns
-    -------
-    int
-    """
+    """Return the flat index of basis atom b in cell (x, y, z), wrapping the cell."""
     x = x % Lx
     y = y % Ly
     z = z % Lz
@@ -104,18 +54,7 @@ def site_index(x, y, z, Lx, Ly, Lz, b=0, n_basis=1):
 
 
 def structure_3d(name):
-    """Return (cell, basis) for a named lattice.
-
-    Parameters
-    ----------
-    name : str
-        A key of LATTICES_3D.
-
-    Returns
-    -------
-    tuple of numpy.ndarray
-        The 3x3 cell matrix and the (n_basis, 3) fractional basis positions.
-    """
+    """Return (cell, fractional basis) for a key of LATTICES_3D."""
     if name not in LATTICES_3D:
         raise ValueError(f"unknown lattice {name!r}, expected one of {tuple(LATTICES_3D)}")
 
@@ -125,18 +64,7 @@ def structure_3d(name):
 
 
 def structure_2d(name):
-    """Return (cell, basis) for a named 2D lattice.
-
-    Parameters
-    ----------
-    name : str
-        A key of LATTICES_2D.
-
-    Returns
-    -------
-    tuple of numpy.ndarray
-        The 2x2 cell matrix and the (n_basis, 2) fractional basis positions.
-    """
+    """Return (cell, fractional basis) for a key of LATTICES_2D."""
     if name not in LATTICES_2D:
         raise ValueError(f"unknown lattice {name!r}, expected one of {tuple(LATTICES_2D)}")
 
@@ -156,29 +84,10 @@ def _group_by_distance(squared):
 
 
 def shell_offsets_3d(cell, basis, n_shells):
-    """Return the neighbour offsets of each basis atom, grouped into shells.
+    """Return (offsets, shell_sizes, shell_distances) for the first n_shells shells.
 
-    Parameters
-    ----------
-    cell : numpy.ndarray, shape (3, 3)
-        Cell vectors as rows.
-    basis : numpy.ndarray, shape (n_basis, 3)
-        Fractional positions within the cell.
-    n_shells : int
-        Number of shells to return, counting from nearest neighbour.
-
-    Returns
-    -------
-    tuple
-        (offsets, shell_sizes, shell_distances). offsets[b] is a list of
-        (dn, b_prime) for basis atom b, ordered shell by shell; shell_sizes and
-        shell_distances describe the shells and are common to every basis atom.
-
-    Raises
-    ------
-    ValueError
-        If the basis atoms do not all see the same shell structure, which the
-        single shared `shell_of_column` relies on.
+    offsets[b] lists (dn, b') for basis atom b, shell by shell. Every basis atom must see
+    the same shells, or ValueError is raised.
     """
     if n_shells < 1:
         raise ValueError(f"n_shells must be at least 1, got {n_shells}")
@@ -240,21 +149,7 @@ def shell_offsets_3d(cell, basis, n_shells):
 
 
 def shell_neighbours_3d(lengths, n_shells=1, name="cubic"):
-    """Build the neighbour table of a periodic lattice for one or more shells.
-
-    Parameters
-    ----------
-    lengths : sequence of int
-        Number of cells along x, y and z.
-    n_shells : int
-        Number of coordination shells to include.
-    name : str
-        A key of LATTICES_3D.
-
-    Returns
-    -------
-    ShellTable
-    """
+    """Return the ShellTable of a periodic 3D lattice of `lengths` cells."""
     Lx, Ly, Lz = (int(length) for length in lengths)
     cell, basis = structure_3d(name)
     offsets, shell_sizes, shell_distances = shell_offsets_3d(cell, basis, n_shells)
@@ -281,17 +176,7 @@ def shell_neighbours_3d(lengths, n_shells=1, name="cubic"):
 
 
 def shell_neighbours_2d(lengths):
-    """Build the nearest-neighbour table of a periodic square lattice.
-
-    Parameters
-    ----------
-    lengths : sequence of int
-        Number of cells along x and y.
-
-    Returns
-    -------
-    ShellTable
-    """
+    """Return the nearest-neighbour ShellTable of a periodic square lattice."""
     Lx, Ly = (int(length) for length in lengths)
     offsets = ((-1, 0), (1, 0), (0, -1), (0, 1))
     n_basis = 1

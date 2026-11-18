@@ -1,17 +1,7 @@
 """An alloy read from a TOML file: elements, composition and pair energies.
 
-The file describes a material, not a run: which elements, in what proportion, on which
-lattice, with what pair energies. Lattice size, temperature schedule and sweep counts
-stay on the command line.
-
-Pair energies are meV per bond and the matrix is indexed by position in `elements`, so
-`V[i, j]` is the energy of a bond between `elements[i]` and `elements[j]`.
-
-One table is given per coordination shell, shell 1 being nearest neighbour. Shells must
-be given contiguously from 1: if an interaction vanishes at some distance, write an
-explicit matrix of zeros so that it is visible in the file.
-
-See `alloys/` for examples.
+V[i, j] is meV per bond between elements[i] and elements[j], one matrix per shell,
+given contiguously from shell 1. See `alloys/` for examples.
 """
 
 import tomllib
@@ -30,24 +20,8 @@ COMPOSITION_TOL = 1e-9
 
 @dataclass(frozen=True)
 class Alloy:
-    """A validated alloy definition.
-
-    Attributes
-    ----------
-    name : str
-    elements : tuple of str
-        Row and column order of every pair matrix.
-    composition : numpy.ndarray, shape (n,)
-        Requested atom fractions, summing to 1.
-    lattice : str
-        The lattice these energies were derived for.
-    shells : dict of {int: numpy.ndarray}
-        1-based shell index -> (n, n) symmetric matrix of meV per bond.
-    units : str
-        Energy unit declared in the file; always "meV" at present.
-    path : str
-        Where this came from, for provenance in output files.
-    """
+    """A validated alloy definition. `shells` maps 1-based shell index to its (n, n)
+    pair matrix in meV per bond."""
 
     name: str
     elements: tuple
@@ -68,29 +42,11 @@ class Alloy:
         return len(self.shells)
 
     def pair_matrices(self):
-        """Return the pair energies as one (n_shells, n, n) array in shell order.
-
-        This is the form latdyn.hamiltonian expects, indexed by the 0-based
-        `shell_of_column` from latdyn.lattice.shell_neighbours_3d.
-
-        Returns
-        -------
-        numpy.ndarray, shape (n_shells, n, n)
-        """
+        """Return the pair energies as one (n_shells, n, n) array, as hamiltonian expects."""
         return np.stack([self.shells[shell] for shell in sorted(self.shells)])
 
     def pair_matrix(self, shell=1):
-        """Return the (n, n) pair-energy matrix for one shell, in meV per bond.
-
-        Parameters
-        ----------
-        shell : int
-            Coordination shell, 1 being nearest neighbour.
-
-        Returns
-        -------
-        numpy.ndarray, shape (n, n)
-        """
+        """Return the (n, n) pair-energy matrix of one shell, 1 being nearest neighbour."""
         if shell not in self.shells:
             raise KeyError(
                 f"{self.path}: no interactions given for shell {shell}; "
@@ -100,25 +56,8 @@ class Alloy:
         return self.shells[shell]
 
     def initial_species(self, n_sites, rng):
-        """Return a random configuration with the composition realised as exactly as
-        `n_sites` allows.
-
-        Atom fractions rarely divide a lattice exactly, so the counts are rounded by
-        largest remainder: every element gets `floor(f * n_sites)` sites, and the
-        leftover sites go to the elements with the largest fractional parts. The counts
-        therefore sum to exactly `n_sites`, which `round(f * n_sites)` per element does
-        not guarantee.
-
-        Parameters
-        ----------
-        n_sites : int
-        rng : numpy.random.Generator
-
-        Returns
-        -------
-        numpy.ndarray of int8, shape (n_sites,)
-            Species index per site, shuffled.
-        """
+        """Return a shuffled int8 configuration with the composition rounded by largest
+        remainder, so the counts sum to exactly `n_sites`."""
         exact = self.composition * n_sites
         counts = np.floor(exact).astype(np.int64)
         leftover = n_sites - int(counts.sum())
@@ -133,35 +72,12 @@ class Alloy:
         return species
 
     def realised_composition(self, species):
-        """Return the atom fractions actually present in a configuration.
-
-        Differs from `composition` by up to one atom per element on a lattice the
-        requested fractions do not divide exactly, so it is what output files should
-        record.
-
-        Parameters
-        ----------
-        species : numpy.ndarray of int
-
-        Returns
-        -------
-        numpy.ndarray, shape (n,)
-        """
+        """Return the atom fractions actually present in a configuration."""
         return np.bincount(species, minlength=self.n_species) / species.shape[0]
 
     def provenance(self, species=None):
-        """Return the fields an output file should record to identify this alloy.
-
-        Parameters
-        ----------
-        species : numpy.ndarray of int, optional
-            If given, the realised composition is included alongside the requested one,
-            since the two differ on a lattice the fractions do not divide exactly.
-
-        Returns
-        -------
-        dict
-        """
+        """Return the fields identifying this alloy in output files, including the
+        realised composition if `species` is given."""
         fields = {
             "alloy_file": self.path,
             "alloy_name": self.name,
@@ -179,22 +95,7 @@ class Alloy:
 
 
 def describe_run(alloy, lengths, shell_table):
-    """Return two lines describing the lattice, the atom count and the shells.
-
-    The number of atoms is not `prod(lengths)` once a lattice has more than one site per
-    cell, so both scripts print this before starting.
-
-    Parameters
-    ----------
-    alloy : Alloy
-    lengths : sequence of int
-        Number of cells along each axis.
-    shell_table : latdyn.lattice.ShellTable
-
-    Returns
-    -------
-    str
-    """
+    """Return two lines describing the lattice, the atom count and the shells."""
     sizes = " x ".join(str(L) for L in lengths)
     n_sites = shell_table.table.shape[0]
     shells = ", ".join(
@@ -221,23 +122,7 @@ def _require(table, key, where, path):
 
 
 def load_alloy(path):
-    """Read and validate an alloy TOML file.
-
-    Parameters
-    ----------
-    path : str or pathlib.Path
-
-    Returns
-    -------
-    Alloy
-
-    Raises
-    ------
-    ValueError
-        On any malformed or inconsistent field, naming the file and the field.
-    NotImplementedError
-        If the file declares a lattice latdyn cannot build yet.
-    """
+    """Read and validate an alloy TOML file, raising ValueError naming any bad field."""
     path = str(path)
     with open(path, "rb") as f:
         doc = tomllib.load(f)

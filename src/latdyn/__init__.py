@@ -7,6 +7,7 @@ alloy        alloy definitions loaded from TOML files
 hamiltonian  pair-interaction energy and swap energy changes
 model        geometry, pair energies and swap or flip dynamics, with checks they fit
 sweeps       sweep algorithms over a Model: metropolis, reversible and nonreversible tempering
+weights      estimators of the tempering weights g_r: thermodynamic integration
 observables  per-site energy
 analysis     autocorrelation and integrated autocorrelation time
 units        unit conversions (temperature in kelvin to beta)
