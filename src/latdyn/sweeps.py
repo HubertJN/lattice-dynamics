@@ -261,8 +261,8 @@ def nonreversible_tempering(species, energy, rng, model, r, eps, beta_r, g_r, de
 
     if model.n_sites != species.shape[0]:
         raise ValueError(
-                    f"model was built for {model.n_sites} sites but species has {species.shape[0]}"
-                )
+            f"model was built for {model.n_sites} sites but species has {species.shape[0]}"
+        )
     if len(beta_r) != len(g_r):
         raise ValueError(f"beta_r has {len(beta_r)} rungs but g_r has {len(g_r)}")
     if len(beta_r) < 2:

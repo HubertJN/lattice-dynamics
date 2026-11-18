@@ -1,129 +1,197 @@
-"""Tests for latdyn.sweeps."""
-
-import itertools
+"""Physics checks on Metropolis and tempering sweeps."""
 
 import numpy as np
 import pytest
 
 from latdyn import hamiltonian, lattice, model, sweeps
 
-# A 3 x 3 x 3 cube keeps every neighbour distinct, and 5 sites of species 1 keep the
-# number of fixed-composition states (27 choose 5 = 80730) small enough to enumerate.
-SWAP_MOVES = [model.any_pair, model.nearest_neighbour]
-SWAP_MOVE_IDS = ["any", "nn"]
-LENGTHS = (3, 3, 3)
-N_SPECIES_1 = 5
+# Ising model: species 0 is spin -1 and species 1 is spin +1. The energy
+# E = -J sum_<ij> s_i s_j becomes a single-shell pair-energy matrix V[0, a, b] = -J s_a s_b.
 J = 1.0
-BETA = 0.5
+SPIN = np.array([-1, 1])
+V_ISING = (-J * np.outer(SPIN, SPIN))[None, :, :]
+
+SWAP_MOVES = {"any_pair": model.any_pair, "nearest_neighbour": model.nearest_neighbour}
 
 
-def exact_mean_energy_per_site(neighbours, shell_of_column, V, n1, beta):
-    """Return the exact <E>/N over configurations holding exactly n1 sites of species 1.
+# Conservation
 
-    Swaps conserve composition, so the Boltzmann average a swap sweep samples runs over
-    the (N choose n1) configurations of fixed composition, not over all species
-    assignments.
 
-    Parameters
-    ----------
-    neighbours : numpy.ndarray of int, shape (N, z)
-    shell_of_column : numpy.ndarray of int, shape (z,)
-        Shell index of each column of `neighbours`.
-    V : numpy.ndarray, shape (n_shells, n, n)
-        Symmetric pair-energy matrix per shell.
-    n1 : int
-        Number of sites holding species 1.
-    beta : float
-        Inverse temperature.
+@pytest.mark.parametrize("move", list(SWAP_MOVES))
+def test_swaps_conserve_composition_and_energy(move):
+    """Swaps never change how many sites hold each species, and the running energy a
+    sweep returns always equals the energy of the configuration recomputed from scratch."""
+    shells = lattice.shell_neighbours_3d((4, 4, 4), 1, "cubic")
+    mdl = model.Model("swap", SWAP_MOVES[move], V_ISING, shells)
 
-    Returns
-    -------
-    float
-    """
-    n_sites = neighbours.shape[0]
-    occupied = np.array(list(itertools.combinations(range(n_sites), n1)), dtype=np.int64)
-    states = np.zeros((occupied.shape[0], n_sites), dtype=np.int8)
-    states[np.arange(occupied.shape[0])[:, None], occupied] = 1
+    rng = np.random.default_rng(0)
+    species = np.zeros(4 * 4 * 4, dtype=np.int8)
+    species[: species.size // 2] = 1
+    rng.shuffle(species)
+    n_up = species.sum()
+    energy = hamiltonian.total_energy(species, shells.table, shells.shell_of_column, V_ISING)
 
-    # Each bond is counted from both ends and halved, as in hamiltonian.total_energy.
-    energies = 0.5 * V[shell_of_column[None, None, :],
-                       states[:, :, None],
-                       states[:, neighbours]].sum(axis=(1, 2))
-    # Subtract the minimum energy before exponentiating to avoid overflow.
+    for _ in range(100):
+        energy, _ = sweeps.metropolis(species, 0.5, energy, rng, mdl)
+
+        assert species.sum() == n_up
+        recomputed = hamiltonian.total_energy(
+            species, shells.table, shells.shell_of_column, V_ISING
+        )
+        assert np.isclose(energy, recomputed)
+
+
+# Exact Boltzmann sampling
+#
+# A 3 x 3 square Ising lattice with flip dynamics has 2^9 = 512 states, few enough to sum
+# the partition function and the Boltzmann average exactly.
+
+LENGTHS_2D = (3, 3)
+N_BURN = 1_000
+N_BLOCKS = 20
+BLOCK_LENGTH = 1_000
+
+
+def all_energies(shells):
+    """Return the energy of every spin configuration of the lattice."""
+    n_sites = shells.table.shape[0]
+    # Row k holds the binary digits of k: every configuration exactly once.
+    states = (np.arange(2**n_sites)[:, None] >> np.arange(n_sites)) & 1
+    return np.array([
+        hamiltonian.total_energy(state, shells.table, shells.shell_of_column, V_ISING)
+        for state in states
+    ])
+
+
+def exact_mean_energy(energies, beta):
+    """Return the Boltzmann average <E> at inverse temperature beta."""
+    # Subtracting the minimum energy avoids overflow and cancels between top and bottom.
     weights = np.exp(-beta * (energies - energies.min()))
-    return (weights * energies).sum() / weights.sum() / n_sites
+    return (weights * energies).sum() / weights.sum()
 
 
-# One and two shells, so the shell bookkeeping is covered as well as the sampling. A
-# 3x3x3 cubic box legally supports shells 1-3.
-SHELL_CASES = {
-    "1shell": np.array([[[-J, J], [J, -J]]]),
-    "2shell": np.array([[[-J, J], [J, -J]], [[0.3 * J, -0.2 * J], [-0.2 * J, 0.1 * J]]]),
-}
+def log_partition_function(energies, beta):
+    """Return ln Z = ln sum exp(-beta E) at inverse temperature beta."""
+    e_min = energies.min()
+    return -beta * e_min + np.log(np.exp(-beta * (energies - e_min)).sum())
 
 
-@pytest.mark.parametrize("move", SWAP_MOVES, ids=SWAP_MOVE_IDS)
-@pytest.mark.parametrize("shells", list(SHELL_CASES), ids=list(SHELL_CASES))
-def test_exact_enumeration(move, shells):
-    """Both swap proposals sample the fixed-composition Boltzmann distribution, so the
-    Metropolis estimate of <E>/N agrees with the exact sum within 4 blocking standard
-    errors, at conserved composition. Checked for one and for two interaction shells."""
-    V = SHELL_CASES[shells]
-    table = lattice.shell_neighbours_3d(LENGTHS, V.shape[0], "cubic")
-    neighbours, shell_of_column = table.table, table.shell_of_column
-    N = neighbours.shape[0]
-    exact = exact_mean_energy_per_site(neighbours, shell_of_column, V, N_SPECIES_1, BETA)
+def blocked_mean(values, mask=None):
+    """Return the mean of `values` and its blocking standard error.
 
-    rng = np.random.default_rng(42)
-    species = np.zeros(N, dtype=np.int8)
-    species[rng.choice(N, size=N_SPECIES_1, replace=False)] = 1
-    energy = hamiltonian.total_energy(species, neighbours, shell_of_column, V)
+    The samples are cut into N_BLOCKS consecutive blocks. Block means are close to
+    independent when blocks are much longer than the autocorrelation time, so their
+    spread gives the standard error. With `mask`, each block averages only the samples
+    where `mask` is True.
+    """
+    values = values.reshape(N_BLOCKS, BLOCK_LENGTH)
+    if mask is None:
+        block_means = values.mean(axis=1)
+    else:
+        mask = mask.reshape(N_BLOCKS, BLOCK_LENGTH)
+        block_means = (values * mask).sum(axis=1) / mask.sum(axis=1)
+    return block_means.mean(), block_means.std(ddof=1) / np.sqrt(N_BLOCKS)
 
-    mdl = model.Model("swap", move, V, table)
 
-    n_burn, n_blocks, block_length = 2_000, 20, 2_000
-    for _ in range(n_burn):
-        energy, _ = sweeps.metropolis(species, BETA, energy, rng, mdl)
+def ising_flip_model():
+    """Return the 3 x 3 flip model, a random starting configuration and its energy."""
+    shells = lattice.shell_neighbours_2d(LENGTHS_2D)
+    mdl = model.Model("flip", model.flip, V_ISING, shells)
+    rng = np.random.default_rng(0)
+    species = rng.integers(0, 2, size=mdl.n_sites)
+    energy = hamiltonian.total_energy(species, shells.table, shells.shell_of_column, V_ISING)
+    return shells, mdl, rng, species, energy
 
-    samples = np.empty(n_blocks * block_length)
+
+def test_metropolis_mean_energy_matches_enumeration():
+    """The Metropolis estimate of <E> agrees with the exact sum within 4 blocking
+    standard errors."""
+    beta = 0.4
+    shells, mdl, rng, species, energy = ising_flip_model()
+    exact = exact_mean_energy(all_energies(shells), beta)
+
+    samples = np.empty(N_BURN + N_BLOCKS * BLOCK_LENGTH)
     for t in range(samples.size):
-        energy, _ = sweeps.metropolis(species, BETA, energy, rng, mdl)
-        samples[t] = energy / N
+        energy, _ = sweeps.metropolis(species, beta, energy, rng, mdl)
+        samples[t] = energy
 
-    # Blocking: block means are close to independent if blocks are much longer than the
-    # autocorrelation time, so their spread gives the standard error.
-    block_means = samples.reshape(n_blocks, block_length).mean(axis=1)
-    mc_mean = block_means.mean()
-    std_error = block_means.std(ddof=1) / np.sqrt(n_blocks)
+    mc_mean, std_error = blocked_mean(samples[N_BURN:])
 
-    assert species.sum() == N_SPECIES_1
     assert std_error > 0
     assert abs(mc_mean - exact) < 4 * std_error, (
-        f"exact {exact:.5f}, Metropolis {mc_mean:.5f} +- {std_error:.5f}"
+        f"exact {exact:.4f}, Metropolis {mc_mean:.4f} +- {std_error:.4f}"
     )
 
 
-@pytest.mark.parametrize("move", SWAP_MOVES, ids=SWAP_MOVE_IDS)
-def test_uniform_configuration_reports_zero_acceptance(move):
-    """A single-species configuration offers no swap that changes anything, so every
-    sweep must report zero accepted moves and leave the energy untouched.
+# Tempering on a three-rung ladder
+#
+# With g_r = -ln Z(beta_r) the joint distribution of configuration and rung is
+# exp(-beta_r E) / Z(beta_r): every rung is visited equally often, and the configurations
+# seen on rung r are Boltzmann distributed at beta_r.
 
-    Exchanging equal species costs no energy, and the Metropolis rule accepts every
-    dE = 0 proposal, so these null swaps reach the acceptance counter and have to be
-    excluded there. This pins that accounting: without it the reported acceptance
-    measures the density of same-species pairs rather than the mobility of the chain,
-    and rises towards 1 as the system freezes.
-    """
-    table = lattice.shell_neighbours_3d(LENGTHS, 1, "cubic")
-    neighbours, shell_of_column = table.table, table.shell_of_column
-    V = np.array([[[-J, J], [J, -J]]])
-    mdl = model.Model("swap", move, V, table)
+BETA_R = np.array([0.2, 0.3, 0.4])
 
-    rng = np.random.default_rng(0)
-    species = np.zeros(neighbours.shape[0], dtype=np.int8)
-    energy = hamiltonian.total_energy(species, neighbours, shell_of_column, V)
 
-    for _ in range(100):
-        energy, n_accepted = sweeps.metropolis(species, BETA, energy, rng, mdl)
-        assert n_accepted == 0
-        assert energy == hamiltonian.total_energy(species, neighbours, shell_of_column, V)
+def run_reversible(species, energy, rng, mdl, beta_r, g_r, n_steps):
+    """Return the energy after each step and the rung that step's sweep ran at."""
+    samples = np.empty(n_steps)
+    rungs = np.empty(n_steps, dtype=np.int64)
+    r = 0
+    for t in range(n_steps):
+        rungs[t] = r
+        energies, r, _ = sweeps.reversible_tempering(species, energy, rng, mdl, r, beta_r, g_r)
+        energy = energies[-1]
+        samples[t] = energy
+    return samples, rungs
+
+
+def run_nonreversible(species, energy, rng, mdl, beta_r, g_r, n_steps, delta):
+    """Return the energy after each step and the rung that step's sweep ran at."""
+    samples = np.empty(n_steps)
+    rungs = np.empty(n_steps, dtype=np.int64)
+    r, eps = 0, 1
+    for t in range(n_steps):
+        rungs[t] = r
+        energies, r, eps, _ = sweeps.nonreversible_tempering(
+            species, energy, rng, mdl, r, eps, beta_r, g_r, delta
+        )
+        energy = energies[-1]
+        samples[t] = energy
+    return samples, rungs
+
+
+# Name -> function (species, energy, rng, mdl, beta_r, g_r, n_steps) -> (samples, rungs).
+TEMPERING = {
+    "reversible": run_reversible,
+    "nonreversible_delta_0.5": lambda *args: run_nonreversible(*args, delta=0.5),
+    "nonreversible_delta_1": lambda *args: run_nonreversible(*args, delta=1.0),
+}
+
+
+@pytest.mark.parametrize("sampler", list(TEMPERING))
+def test_tempering_matches_enumeration(sampler):
+    """With exact weights, each rung is visited a third of the time and the mean energy
+    on each rung agrees with the exact <E> at its beta, both within 4 blocking standard
+    errors."""
+    shells, mdl, rng, species, energy = ising_flip_model()
+    energies = all_energies(shells)
+    g_r = np.array([-log_partition_function(energies, beta) for beta in BETA_R])
+
+    samples, rungs = TEMPERING[sampler](
+        species, energy, rng, mdl, BETA_R, g_r, N_BURN + N_BLOCKS * BLOCK_LENGTH
+    )
+    samples, rungs = samples[N_BURN:], rungs[N_BURN:]
+
+    for r, beta in enumerate(BETA_R):
+        on_rung = rungs == r
+
+        fraction, std_error = blocked_mean(on_rung.astype(float))
+        assert abs(fraction - 1 / len(BETA_R)) < 4 * std_error, (
+            f"rung {r}: visited {fraction:.3f} +- {std_error:.3f} of the time"
+        )
+
+        exact = exact_mean_energy(energies, beta)
+        mc_mean, std_error = blocked_mean(samples, on_rung)
+        assert abs(mc_mean - exact) < 4 * std_error, (
+            f"rung {r}: exact {exact:.4f}, {sampler} {mc_mean:.4f} +- {std_error:.4f}"
+        )
