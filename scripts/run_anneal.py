@@ -24,12 +24,12 @@ from tqdm import tqdm
 import latdyn
 from latdyn import alloy as alloy_module
 from latdyn import analysis, hamiltonian, lattice, observables, sweeps, units
-from latdyn import dynamics as dynamics_module
+from latdyn import model as model_module
 
-# Move name -> jitted proposal function from latdyn.dynamics.
+# Move name -> jitted proposal function from latdyn.model.
 MOVES = {
-    "any": dynamics_module.any_pair,
-    "nn": dynamics_module.nearest_neighbour,
+    "any": model_module.any_pair,
+    "nn": model_module.nearest_neighbour,
 }
 
 
@@ -190,8 +190,8 @@ def anneal(sizes, T_start, T_stop, n_temps, n_burn, n_sweeps, seed, alloy,
     N = neighbours.shape[0]
     temperatures = temperature_schedule(T_start, T_stop, n_temps)
     V = alloy.pair_matrices()
-    move_fn = dynamics_module.flip if dynamics == "flip" else MOVES[move]
-    dyn = dynamics_module.Dynamics(dynamics, move_fn, V.shape[1], shell_table)
+    move_fn = model_module.flip if dynamics == "flip" else MOVES[move]
+    model = model_module.Model(dynamics, move_fn, V, shell_table)
     rng = np.random.default_rng(seed)
 
     species = alloy.initial_species(N, rng)
@@ -206,13 +206,13 @@ def anneal(sizes, T_start, T_stop, n_temps, n_burn, n_sweeps, seed, alloy,
         beta = units.beta_from_kelvin(t)
         for _ in range(n_burn):
             energy, _ = sweeps.metropolis(
-                species, neighbours, shell_of_column, V, beta, energy, rng, dyn
+                species, beta, energy, rng, model
             )
 
         total_accepted = 0
         for i in range(n_sweeps):
             energy, n_accepted = sweeps.metropolis(
-                species, neighbours, shell_of_column, V, beta, energy, rng, dyn
+                species, beta, energy, rng, model
             )
             e[i] = observables.energy_per_site(energy, N)
             m[i] = observables.magnetisation(species, n_species)

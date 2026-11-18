@@ -21,7 +21,7 @@ def test_shell_structure(name):
     and a table in which no site is its own neighbour and every row is distinct."""
     n_basis, sizes, distances = EXPECTED[name]
     lengths = (5, 5, 5)
-    table = lattice.shell_neighbours(lengths, 3, name)
+    table = lattice.shell_neighbours_3d(lengths, 3, name)
 
     assert table.n_basis == n_basis
     assert table.table.shape == (n_basis * 125, sum(sizes))
@@ -40,7 +40,7 @@ def test_neighbours_symmetric_within_each_shell(name):
     The energy halves a bond sum collected from both ends, and delta_energy_swap skips
     the i-j bond by index, so both rely on this.
     """
-    table = lattice.shell_neighbours((5, 5, 5), 2, name)
+    table = lattice.shell_neighbours_3d((5, 5, 5), 2, name)
     neighbours, shell_of_column = table.table, table.shell_of_column
 
     for i in range(neighbours.shape[0]):
@@ -60,7 +60,7 @@ def test_energy_stays_consistent_on_an_undersized_box():
     Without that, the running energy drifts away from the true energy.
     """
     with pytest.warns(UserWarning):
-        table = lattice.shell_neighbours((2, 2, 2), 4, "cubic")
+        table = lattice.shell_neighbours_3d((2, 2, 2), 4, "cubic")
     neighbours, shell_of_column = table.table, table.shell_of_column
     assert (neighbours == np.arange(neighbours.shape[0])[:, None]).any()
 
@@ -81,4 +81,4 @@ def test_energy_stays_consistent_on_an_undersized_box():
 def test_unknown_lattice_is_rejected():
     """An unrecognised lattice name names the ones that are available."""
     with pytest.raises(ValueError, match="unknown lattice"):
-        lattice.shell_neighbours((4, 4, 4), 1, "unknown lattice")
+        lattice.shell_neighbours_3d((4, 4, 4), 1, "unknown lattice")

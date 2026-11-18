@@ -1,15 +1,15 @@
-"""Tests for latdyn.sweep."""
+"""Tests for latdyn.sweeps."""
 
 import itertools
 
 import numpy as np
 import pytest
 
-from latdyn import hamiltonian, lattice, moves, sweep
+from latdyn import hamiltonian, lattice, model, sweeps
 
 # A 3 x 3 x 3 cube keeps every neighbour distinct, and 5 sites of species 1 keep the
 # number of fixed-composition states (27 choose 5 = 80730) small enough to enumerate.
-SWAP_MOVES = [moves.any_pair, moves.nearest_neighbour]
+SWAP_MOVES = [model.any_pair, model.nearest_neighbour]
 SWAP_MOVE_IDS = ["any", "nn"]
 LENGTHS = (3, 3, 3)
 N_SPECIES_1 = 5
@@ -69,10 +69,9 @@ def test_exact_enumeration(move, shells):
     Metropolis estimate of <E>/N agrees with the exact sum within 4 blocking standard
     errors, at conserved composition. Checked for one and for two interaction shells."""
     V = SHELL_CASES[shells]
-    table = lattice.shell_neighbours(LENGTHS, V.shape[0], "cubic")
+    table = lattice.shell_neighbours_3d(LENGTHS, V.shape[0], "cubic")
     neighbours, shell_of_column = table.table, table.shell_of_column
     N = neighbours.shape[0]
-    move_neighbours = np.ascontiguousarray(neighbours[:, :table.shell_sizes[0]])
     exact = exact_mean_energy_per_site(neighbours, shell_of_column, V, N_SPECIES_1, BETA)
 
     rng = np.random.default_rng(42)
@@ -80,15 +79,15 @@ def test_exact_enumeration(move, shells):
     species[rng.choice(N, size=N_SPECIES_1, replace=False)] = 1
     energy = hamiltonian.total_energy(species, neighbours, shell_of_column, V)
 
+    mdl = model.Model("swap", move, V, table)
+
     n_burn, n_blocks, block_length = 2_000, 20, 2_000
     for _ in range(n_burn):
-        energy, _ = sweep.sweep(species, neighbours, shell_of_column, V, BETA, energy,
-                                rng, move, move_neighbours)
+        energy, _ = sweeps.metropolis(species, BETA, energy, rng, mdl)
 
     samples = np.empty(n_blocks * block_length)
     for t in range(samples.size):
-        energy, _ = sweep.sweep(species, neighbours, shell_of_column, V, BETA, energy,
-                                rng, move, move_neighbours)
+        energy, _ = sweeps.metropolis(species, BETA, energy, rng, mdl)
         samples[t] = energy / N
 
     # Blocking: block means are close to independent if blocks are much longer than the
@@ -115,16 +114,16 @@ def test_uniform_configuration_reports_zero_acceptance(move):
     measures the density of same-species pairs rather than the mobility of the chain,
     and rises towards 1 as the system freezes.
     """
-    table = lattice.shell_neighbours(LENGTHS, 1, "cubic")
+    table = lattice.shell_neighbours_3d(LENGTHS, 1, "cubic")
     neighbours, shell_of_column = table.table, table.shell_of_column
-    V = np.array([[-J, J], [J, -J]])
+    V = np.array([[[-J, J], [J, -J]]])
+    mdl = model.Model("swap", move, V, table)
 
     rng = np.random.default_rng(0)
     species = np.zeros(neighbours.shape[0], dtype=np.int8)
     energy = hamiltonian.total_energy(species, neighbours, shell_of_column, V)
 
     for _ in range(100):
-        energy, n_accepted = sweep.sweep(species, neighbours, shell_of_column, V, BETA,
-                                         energy, rng, move)
+        energy, n_accepted = sweeps.metropolis(species, BETA, energy, rng, mdl)
         assert n_accepted == 0
         assert energy == hamiltonian.total_energy(species, neighbours, shell_of_column, V)
