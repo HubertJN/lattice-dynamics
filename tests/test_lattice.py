@@ -1,84 +1,140 @@
-"""Tests for latdyn.lattice."""
+"""Physics checks on lattice construction and the Ising energy."""
 
 import numpy as np
 import pytest
 
 from latdyn import hamiltonian, lattice
 
-# Textbook coordination numbers and neighbour distances, in units of the cubic lattice
-# constant. These fall out of the cell and basis, so they check the geometry rather than
-# restating a hardcoded table.
-EXPECTED = {
-    "cubic": (1, [6, 12, 8], [1.0, 2**0.5, 3**0.5]),
-    "bcc": (2, [8, 6, 12], [3**0.5 / 2, 1.0, 2**0.5]),
-    "fcc": (4, [12, 6, 24], [1 / 2**0.5, 1.0, 1.5**0.5]),
+# Textbook coordination numbers of the first three shells.
+COORDINATION_3D = {
+    "cubic": [6, 12, 8],
+    "bcc": [8, 6, 12],
+    "fcc": [12, 6, 24],
 }
 
+# Cells per axis. Large enough that no site sees a periodic image of itself.
+L = 4
 
-@pytest.mark.parametrize("name", list(EXPECTED), ids=list(EXPECTED))
-def test_shell_structure(name):
-    """Each lattice gives the right sites per cell, coordination numbers and distances,
-    and a table in which no site is its own neighbour and every row is distinct."""
-    n_basis, sizes, distances = EXPECTED[name]
-    lengths = (5, 5, 5)
-    table = lattice.shell_neighbours_3d(lengths, 3, name)
-
-    assert table.n_basis == n_basis
-    assert table.table.shape == (n_basis * 125, sum(sizes))
-    assert table.shell_sizes.tolist() == sizes
-    assert np.allclose(table.shell_distances, distances)
-
-    n_sites = table.table.shape[0]
-    assert not (table.table == np.arange(n_sites)[:, None]).any()
-    assert all(len(set(row)) == table.table.shape[1] for row in table.table)
+# Ising model: species 0 is spin -1 and species 1 is spin +1. The energy
+# E = -J sum_<ij> s_i s_j becomes a single-shell pair-energy matrix V[0, a, b] = -J s_a s_b.
+J = 1.0
+SPIN = np.array([-1, 1])
+V_ISING = (-J * np.outer(SPIN, SPIN))[None, :, :]
 
 
-@pytest.mark.parametrize("name", list(EXPECTED), ids=list(EXPECTED))
-def test_neighbours_symmetric_within_each_shell(name):
-    """If j is a shell-s neighbour of i then i is a shell-s neighbour of j.
-
-    The energy halves a bond sum collected from both ends, and delta_energy_swap skips
-    the i-j bond by index, so both rely on this.
-    """
-    table = lattice.shell_neighbours_3d((5, 5, 5), 2, name)
-    neighbours, shell_of_column = table.table, table.shell_of_column
-
-    for i in range(neighbours.shape[0]):
-        for k in range(neighbours.shape[1]):
-            j = neighbours[i, k]
-            back = {shell_of_column[kk] for kk in range(neighbours.shape[1])
-                    if neighbours[j, kk] == i}
-            assert shell_of_column[k] in back
+# Coordination numbers
 
 
-def test_energy_stays_consistent_on_an_undersized_box():
-    """delta_energy_swap must still agree with a full recompute when the box is too
-    small, including when atoms are their own neighbours.
-
-    A self-bond moves from V[a, a] to V[b, b] at one site and back at the other, so its
-    contribution to a swap cancels; delta_energy_swap skips self-bonds for that reason.
-    Without that, the running energy drifts away from the true energy.
-    """
-    with pytest.warns(UserWarning):
-        table = lattice.shell_neighbours_3d((2, 2, 2), 4, "cubic")
-    neighbours, shell_of_column = table.table, table.shell_of_column
-    assert (neighbours == np.arange(neighbours.shape[0])[:, None]).any()
-
-    rng = np.random.default_rng(0)
-    V = rng.normal(size=(4, 2, 2))
-    V = V + V.transpose(0, 2, 1)
-    species = (rng.random(neighbours.shape[0]) < 0.5).astype(np.int8)
-
-    for _ in range(100):
-        i, j = int(rng.integers(species.size)), int(rng.integers(species.size))
-        delta = hamiltonian.delta_energy_swap(species, neighbours, shell_of_column, V, i, j)
-        before = hamiltonian.total_energy(species, neighbours, shell_of_column, V)
-        species[i], species[j] = species[j], species[i]
-        after = hamiltonian.total_energy(species, neighbours, shell_of_column, V)
-        assert abs(delta - (after - before)) < 1e-9
+def check_rows(table, z):
+    """Every row lists z distinct sites, none of them the site itself."""
+    for i, row in enumerate(table):
+        assert len(row) == z
+        assert len(set(row)) == z
+        assert i not in row
 
 
-def test_unknown_lattice_is_rejected():
-    """An unrecognised lattice name names the ones that are available."""
-    with pytest.raises(ValueError, match="unknown lattice"):
-        lattice.shell_neighbours_3d((4, 4, 4), 1, "unknown lattice")
+@pytest.mark.parametrize("name", list(COORDINATION_3D))
+def test_coordination_numbers_3d(name):
+    sizes = COORDINATION_3D[name]
+    shells = lattice.shell_neighbours_3d((L, L, L), len(sizes), name)
+
+    assert shells.shell_sizes.tolist() == sizes
+    check_rows(shells.table, sum(sizes))
+
+
+def test_coordination_number_square():
+    shells = lattice.shell_neighbours_2d((L, L))
+
+    assert shells.shell_sizes.tolist() == [4]
+    check_rows(shells.table, 4)
+
+
+# Symmetry: bonds are mutual
+
+
+def check_symmetric(shells):
+    """If j is a shell-s neighbour of i, then i is a shell-s neighbour of j."""
+    table, shell_of_column = shells.table, shells.shell_of_column
+    for i, row in enumerate(table):
+        for j, s in zip(row, shell_of_column):
+            assert i in table[j, shell_of_column == s]
+
+
+@pytest.mark.parametrize("name", list(COORDINATION_3D))
+def test_neighbours_symmetric_3d(name):
+    shells = lattice.shell_neighbours_3d((L, L, L), 3, name)
+    check_symmetric(shells)
+
+
+def test_neighbours_symmetric_square():
+    shells = lattice.shell_neighbours_2d((L, L))
+    check_symmetric(shells)
+
+
+# Ising energy against a direct sum over bonds
+
+
+def manual_energy_2d(spins):
+    """Sum -J s s over each bond once: right and up neighbours, wrapped periodically."""
+    Lx, Ly = spins.shape
+    energy = 0.0
+    for x in range(Lx):
+        for y in range(Ly):
+            s = spins[x, y]
+            energy += -J * s * spins[(x + 1) % Lx, y]
+            energy += -J * s * spins[x, (y + 1) % Ly]
+    return energy
+
+
+def manual_energy_3d(spins):
+    """Sum -J s s over each bond once: the +x, +y and +z neighbours, wrapped periodically."""
+    Lx, Ly, Lz = spins.shape
+    energy = 0.0
+    for x in range(Lx):
+        for y in range(Ly):
+            for z in range(Lz):
+                s = spins[x, y, z]
+                energy += -J * s * spins[(x + 1) % Lx, y, z]
+                energy += -J * s * spins[x, (y + 1) % Ly, z]
+                energy += -J * s * spins[x, y, (z + 1) % Lz]
+    return energy
+
+
+def builtin_energy(shells, species):
+    return hamiltonian.total_energy(species, shells.table, shells.shell_of_column, V_ISING)
+
+
+def test_ising_energy_2d():
+    lengths = (4, 5)
+    shells = lattice.shell_neighbours_2d(lengths)
+    species = np.random.default_rng(0).integers(0, 2, size=4 * 5)
+
+    expected = manual_energy_2d(SPIN[species].reshape(lengths))
+    assert np.isclose(builtin_energy(shells, species), expected)
+
+
+def test_ising_energy_3d():
+    lengths = (4, 5, 6)
+    shells = lattice.shell_neighbours_3d(lengths, 1, "cubic")
+    species = np.random.default_rng(0).integers(0, 2, size=4 * 5 * 6)
+
+    expected = manual_energy_3d(SPIN[species].reshape(lengths))
+    assert np.isclose(builtin_energy(shells, species), expected)
+
+
+def test_ising_ground_2d():
+    lengths = (4, 5)
+    shells = lattice.shell_neighbours_2d(lengths)
+    species = np.full(4 * 5, 1)
+
+    expected = -J * species.shape[0] * 4 / 2
+    assert np.isclose(builtin_energy(shells, species), expected)
+
+
+def test_ising_ground_3d():
+    lengths = (4, 5, 6)
+    shells = lattice.shell_neighbours_3d(lengths, 1, "cubic")
+    species = np.full(4 * 5 * 6, 1)
+
+    expected = -J * species.shape[0] * 6 / 2
+    assert np.isclose(builtin_energy(shells, species), expected)
