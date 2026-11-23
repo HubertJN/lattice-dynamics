@@ -138,15 +138,15 @@ def run_reversible(species, energy, rng, mdl, beta_r, g_r, n_steps):
     return samples, rungs
 
 
-def run_nonreversible(species, energy, rng, mdl, beta_r, g_r, n_steps, delta):
+def run_nonreversible(species, energy, rng, mdl, beta_r, g_r, n_steps, delta, n_attempts=1):
     """Return the energy after each step and the rung that step's sweep ran at."""
     samples = np.empty(n_steps)
     rungs = np.empty(n_steps, dtype=np.int64)
     r, eps = 0, 1
     for t in range(n_steps):
         rungs[t] = r
-        energies, r, eps, _ = sweeps.nonreversible_tempering(
-            species, energy, rng, mdl, r, eps, beta_r, g_r, delta
+        energies, r, eps, _, _ = sweeps.nonreversible_tempering(
+            species, energy, rng, mdl, r, eps, beta_r, g_r, delta, n_attempts=n_attempts
         )
         energy = energies[-1]
         samples[t] = energy
@@ -158,6 +158,9 @@ TEMPERING = {
     "reversible": run_reversible,
     "nonreversible_delta_0.5": lambda *args: run_nonreversible(*args, delta=0.5),
     "nonreversible_delta_1": lambda *args: run_nonreversible(*args, delta=1.0),
+    "nonreversible_delta_1_attempts_16": lambda *args: run_nonreversible(
+        *args, delta=1.0, n_attempts=16
+    ),
 }
 
 

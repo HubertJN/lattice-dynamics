@@ -3,6 +3,7 @@
 metropolis              accept each move with probability min(1, exp(-beta dE))
 reversible_tempering    Metropolis sweeps with moves along a ladder of temperatures
 nonreversible_tempering the same with a direction variable that breaks detailed balance
+rung_attempts           numba kernel for the lifted rung moves at a fixed configuration
 """
 
 import numpy as np
@@ -111,48 +112,20 @@ def reversible_tempering(species, energy, rng, model, r, beta_r, g_r, rate=1):
 
 
 def nonreversible_tempering(species, energy, rng, model, r, eps, beta_r, g_r, delta,
-                            rate=1):
-    """Run one lifted tempering step; return (energies, new_r, new_eps, n_accepted).
+                            rate=1, n_attempts=1):
+    """Run one lifted tempering step; return (energies, new_r, new_eps, n_accepted, rungs).
 
     As `reversible_tempering`, with a direction eps in {-1, +1}: a move towards r + eps is
     proposed with probability (1 + delta) / 2, |delta| <= 1, and a rejected move may flip
     eps. delta = 0 recovers the reversible step.
 
-    Sakai and Hukushima, arXiv:1601.04286; J. Phys.: Conf. Ser. 750, 012013 (2016).
+    After the sweeps, `n_attempts` rung moves (l in Nishikawa and Hukushima) are tried at
+    the fixed configuration. Each leaves the joint distribution invariant, so any number
+    does. `rungs` holds the rung after each attempt; its last entry is new_r.
+
+    Sakai and Hukushima, arXiv:1601.04286; J. Phys.: Conf. Ser. 750, 012013 (2016);
+    Nishikawa and Hukushima, arXiv:2610.08598.
     """
-
-    def _select_l(r, eps):
-        if r == 0:
-            return 1
-        if r == R - 1:
-            return R - 2
-        return r + 1 if rng.random() < _q(r, r + 1, eps) else r - 1
-
-    def _q(r, l, eps):
-        if r == 0:
-            return 1.0 if l == 1 else 0.0
-        if r == R - 1:
-            return 1.0 if l == R - 2 else 0.0
-        if abs(l - r) != 1:
-            return 0.0
-        return 0.5 * (1 + delta * eps * (l - r))
-
-    def _log_ratio(r, l, eps, E):
-        q_fwd = _q(r, l, eps)
-        q_rev = _q(l, r, -eps)
-        if q_fwd == 0 or q_rev == 0:
-            return -np.inf
-        return (np.log(q_rev) - np.log(q_fwd)
-                - (beta_r[l] - beta_r[r]) * E
-                + g_r[l] - g_r[r])
-
-    def _A(r, eps, E):
-        total = 0.0
-        for l in (r - 1, r + 1):
-            if 0 <= l < R:
-                q_fwd = _q(r, l, eps)
-                total += q_fwd * np.exp(min(0.0, _log_ratio(r, l, eps, E)))
-        return total
 
     if model.n_sites != species.shape[0]:
         raise ValueError(
@@ -170,6 +143,8 @@ def nonreversible_tempering(species, energy, rng, model, r, eps, beta_r, g_r, de
         raise ValueError(f"|delta| must be at most 1, got {delta}")
     if rate < 1:
         raise ValueError(f"rate must be at least 1, got {rate}")
+    if n_attempts < 1:
+        raise ValueError(f"n_attempts must be at least 1, got {n_attempts}")
 
     energies = np.empty((rate), dtype=float)
     accepted = np.empty((rate), dtype=np.int32)
@@ -187,16 +162,80 @@ def nonreversible_tempering(species, energy, rng, model, r, eps, beta_r, g_r, de
         energies[i] = energy
         accepted[i] = n_accepted
 
+    u_select = rng.random(n_attempts)
+    log_u_acc = np.log(rng.random(n_attempts))
+    u_flip = rng.random(n_attempts)
+    r, eps, rungs = rung_attempts(
+        r, eps, energy, np.asarray(beta_r, dtype=float), np.asarray(g_r, dtype=float), delta,
+        u_select, log_u_acc, u_flip
+    )
+
+    return energies, r, eps, accepted, rungs
+
+
+@njit(cache=True)
+def _q(r, l, eps, R, delta):
+    """Return the probability of proposing rung l from rung r with direction eps."""
+    if r == 0:
+        return 1.0 if l == 1 else 0.0
+    if r == R - 1:
+        return 1.0 if l == R - 2 else 0.0
+    if abs(l - r) != 1:
+        return 0.0
+    return 0.5 * (1 + delta * eps * (l - r))
+
+
+@njit(cache=True)
+def _log_ratio(r, l, eps, E, beta_r, g_r, delta):
+    """Return the log acceptance ratio of the lifted move r -> l at energy E."""
     R = len(beta_r)
-    l = _select_l(r, eps)
+    q_fwd = _q(r, l, eps, R, delta)
+    q_rev = _q(l, r, -eps, R, delta)
+    if q_fwd == 0 or q_rev == 0:
+        return -np.inf
+    return (np.log(q_rev) - np.log(q_fwd)
+            - (beta_r[l] - beta_r[r]) * E
+            + g_r[l] - g_r[r])
 
-    log_acc = _log_ratio(r, l, eps, energy)
-    A_fwd, A_rev = _A(r, eps, energy), _A(r, -eps, energy)
-    lam = max(0.0, A_rev - A_fwd) / (1 - A_fwd) if A_fwd < 1 else 0.0
 
-    if np.log(rng.random()) < log_acc:
-        r = l
-    elif rng.random() < lam:
-        eps *= -1
+@njit(cache=True)
+def _A(r, eps, E, beta_r, g_r, delta):
+    """Return the probability that a move out of rung r with direction eps is accepted."""
+    R = len(beta_r)
+    total = 0.0
+    for l in (r - 1, r + 1):
+        if 0 <= l < R:
+            q_fwd = _q(r, l, eps, R, delta)
+            total += q_fwd * np.exp(min(0.0, _log_ratio(r, l, eps, E, beta_r, g_r, delta)))
+    return total
 
-    return energies, r, eps, accepted
+
+@njit(cache=True)
+def rung_attempts(r, eps, E, beta_r, g_r, delta, u_select, log_u_acc, u_flip):
+    """Try one lifted rung move per entry of `u_select` at fixed energy E; return
+    (new_r, new_eps, rungs), where rungs holds the rung after each attempt."""
+    R = len(beta_r)
+    rungs = np.empty(u_select.shape[0], dtype=np.int64)
+
+    for k in range(u_select.shape[0]):
+        if r == 0:
+            l = 1
+        elif r == R - 1:
+            l = R - 2
+        elif u_select[k] < _q(r, r + 1, eps, R, delta):
+            l = r + 1
+        else:
+            l = r - 1
+
+        log_acc = _log_ratio(r, l, eps, E, beta_r, g_r, delta)
+        A_fwd = _A(r, eps, E, beta_r, g_r, delta)
+        A_rev = _A(r, -eps, E, beta_r, g_r, delta)
+        lam = max(0.0, A_rev - A_fwd) / (1 - A_fwd) if A_fwd < 1 else 0.0
+
+        if log_u_acc[k] < log_acc:
+            r = l
+        elif u_flip[k] < lam:
+            eps = -eps
+        rungs[k] = r
+
+    return r, eps, rungs
