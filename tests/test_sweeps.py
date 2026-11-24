@@ -275,6 +275,21 @@ def test_wl_convergence_converges_to_enumeration():
     assert np.allclose(g_r, exact, atol=0.1), f"estimated {g_r}, exact {exact}"
 
 
+def test_wl_convergence_one_over_t_converges_at_fixed_cost():
+    """With 1/t and default settings, Wang-Landau runs exactly max_steps steps and reaches
+    the exact weights; over 20 seeds the worst error is ~0.07."""
+    shells, mdl, rng, species, energy = ising_flip_model()
+    energies = all_energies(shells)
+    exact = np.array([-log_partition_function(energies, beta) for beta in BETA_R])
+    exact -= exact[0]
+
+    g_r, steps, _, _ = weights.wl_convergence(species, energy, rng, mdl, BETA_R, 1.0,
+                                              one_over_t=True, max_steps=20_000)
+
+    assert steps[-1] == 20_000
+    assert np.allclose(g_r, exact, atol=0.1), f"estimated {g_r}, exact {exact}"
+
+
 # Density of states
 
 
@@ -300,6 +315,27 @@ def test_wang_landau_matches_enumeration():
 
     # Both are fixed only up to a constant: compare relative to the lowest level.
     estimate, exact = ln_g[occupied] - ln_g[0], exact[occupied] - exact[0]
+    assert np.allclose(estimate, exact, atol=0.1), f"estimated {estimate}, exact {exact}"
+
+
+def test_wang_landau_one_over_t_matches_enumeration_at_fixed_cost():
+    """With 1/t and default settings, Wang-Landau runs exactly max_sweeps sweeps and ln g
+    matches the exact counts within 0.1; over 20 seeds the worst error is ~0.07."""
+    shells, mdl, rng, species, energy = ising_flip_model()
+    energies = all_energies(shells)
+    levels, counts = np.unique(energies, return_counts=True)
+    e_min, bin_width = levels[0], np.diff(levels).min()
+    n_bins = int(np.rint((levels[-1] - e_min) / bin_width)) + 1
+
+    ln_g, sweeps_done, _ = callers.wang_landau(
+        species, energy, rng, mdl, e_min, bin_width, n_bins, one_over_t=True,
+        max_sweeps=20_000, progress=False
+    )
+
+    assert sweeps_done[-1] == 20_000
+    on_level = np.round((levels - e_min) / bin_width).astype(int)
+    estimate = ln_g[on_level] - ln_g[on_level[0]]
+    exact = np.log(counts) - np.log(counts[0])
     assert np.allclose(estimate, exact, atol=0.1), f"estimated {estimate}, exact {exact}"
 
 

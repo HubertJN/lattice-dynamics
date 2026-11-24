@@ -33,14 +33,21 @@ def thermo_integrator(beta_r, energies, rung):
 
 def wl_convergence(species, energy, rng, model, beta_r, delta, log_f0=1.0, log_f_fin=1e-5,
                    flat=0.8, min_visits=32, rate=1, n_attempts=1, record_every=1000, r=None,
-                   max_steps=10**8):
+                   max_steps=10**8, one_over_t=False):
     """Estimate g_r by Wang-Landau feedback on lifted tempering.
 
-    Returns (g_r, steps, log_f, g_history), recorded every `record_every` steps and at each
-    halving. Each rung reached lowers its g_r by log f; log f halves when the visit
-    histogram is flat. Stops at log_f_fin or max_steps. `species` is changed in place.
+    Returns (g_r, steps, log_f, g_history), recorded every `record_every` steps, at each
+    halving and at the last step. Each rung reached lowers its g_r by log f; log f halves
+    when the visit histogram is flat. Stops at log_f_fin or max_steps. `species` is changed
+    in place.
 
-    Nishikawa and Hukushima, arXiv:2610.08598.
+    With `one_over_t`, once log f falls below R / t, where t is the number of rung moves so
+    far, it is set to R / t after every move and the histogram is no longer checked. The
+    error then keeps falling instead of freezing, and the cost is fixed: R / log_f_fin
+    moves, or max_steps.
+
+    Nishikawa and Hukushima, arXiv:2610.08598; 1/t: Belardinelli and Pereyra, J. Chem.
+    Phys. 127, 184105 (2007).
     """
     R = len(beta_r)
     g_r = np.zeros(R)
@@ -48,6 +55,8 @@ def wl_convergence(species, energy, rng, model, beta_r, delta, log_f0=1.0, log_f
     log_f = log_f0
     r = int(rng.integers(R)) if r is None else r
     eps = int(rng.choice([-1, 1]))
+    n_moves = 0
+    in_one_over_t = False
 
     steps, log_fs, g_history = [], [], []
     step = 0
@@ -63,16 +72,27 @@ def wl_convergence(species, energy, rng, model, beta_r, delta, log_f0=1.0, log_f
             # Wang-Landau update on each rung reached: lower its weight, count the visit.
             g_r[r_k] -= log_f
             visits[r_k] += 1
+            n_moves += 1
 
-            if min(visits) > min_visits and min(visits) / (visits.sum() / R) > flat:
+            if in_one_over_t:
+                log_f = R / n_moves
+            elif min(visits) > min_visits and min(visits) / (visits.sum() / R) > flat:
                 visits[:] = 0
                 log_f /= 2.0
                 g_r -= max(g_r)
                 halved = True
+                if one_over_t and log_f < R / n_moves:
+                    in_one_over_t = True
+                    log_f = R / n_moves
 
         if halved or step % record_every == 0:
             steps.append(step)
             log_fs.append(log_f)
             g_history.append(g_r - g_r[0])
+
+    if not steps or steps[-1] != step:
+        steps.append(step)
+        log_fs.append(log_f)
+        g_history.append(g_r - g_r[0])
 
     return g_r - g_r[0], np.array(steps), np.array(log_fs), np.array(g_history)

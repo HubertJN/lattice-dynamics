@@ -140,22 +140,32 @@ def lifted_tempering(species, energy, rng, model, beta_r, g_r=None, n_burn=1000,
 
 
 def wang_landau(species, energy, rng, model, e_min, bin_width, n_bins, log_f0=1.0,
-                log_f_fin=1e-5, flat=0.8, check_every=100, max_sweeps=10**8, progress=True):
+                log_f_fin=1e-5, flat=0.8, check_every=100, max_sweeps=10**8, progress=True,
+                one_over_t=False):
     """Estimate ln g(E), the log density of states, by Wang-Landau.
 
     Returns (ln_g, sweeps, log_f): ln_g on bins centred on e_min + b * bin_width, and the
-    sweep count and new log f at each halving. Every `check_every` sweeps the histogram is
-    tested for flatness over every bin visited so far (smallest count above `flat` times
-    the mean); if flat it is reset and log f halves. Stops when log f falls below log_f_fin,
-    or warns and stops after max_sweeps. ln_g is fixed up to a constant, shifted so its
-    smallest entry is 0, and is -inf on bins never visited. `species` is changed in place.
+    sweep count and new log f at each halving and at the last sweep. Every `check_every`
+    sweeps the histogram is tested for flatness over every bin visited so far (smallest
+    count above `flat` times the mean); if flat it is reset and log f halves. Stops when
+    log f falls below log_f_fin, or warns and stops after max_sweeps. ln_g is fixed up to a
+    constant, shifted so its smallest entry is 0, and is -inf on bins never visited.
+    `species` is changed in place.
 
-    Wang and Landau, Phys. Rev. Lett. 86, 2050 (2001).
+    With `one_over_t`, once log f falls below N_E / t, where t is the number of moves so
+    far and N_E the number of bins visited, it is set to N_E / t after every sweep and the
+    histogram is no longer checked. The error then keeps falling instead of freezing, and
+    the cost is fixed: N_E / log_f_fin moves, or max_sweeps without a warning.
+
+    Wang and Landau, Phys. Rev. Lett. 86, 2050 (2001); 1/t: Belardinelli and Pereyra,
+    J. Chem. Phys. 127, 184105 (2007).
     """
     ln_g = np.zeros(n_bins)
     hist = np.zeros(n_bins, dtype=np.int64)
     seen = np.zeros(n_bins, dtype=bool)
     log_f = log_f0
+    n_moves = 0
+    in_one_over_t = False
 
     halving_sweeps, halving_log_f = [], []
     n_sweeps = 0
@@ -165,20 +175,32 @@ def wang_landau(species, energy, rng, model, e_min, bin_width, n_bins, log_f0=1.
                 species, energy, rng, model, ln_g, hist, log_f, e_min, bin_width
             )
             n_sweeps += 1
+            n_moves += species.shape[0]
             bar.update()
 
-            if n_sweeps % check_every == 0:
+            if in_one_over_t:
+                seen |= hist > 0
+                log_f = seen.sum() / n_moves
+                if n_sweeps % check_every == 0:
+                    bar.set_postfix(log_f=log_f)
+            elif n_sweeps % check_every == 0:
                 seen |= hist > 0
                 if hist[seen].min() > flat * hist[seen].mean():
                     hist[:] = 0
                     log_f /= 2.0
+                    if one_over_t and log_f < seen.sum() / n_moves:
+                        in_one_over_t = True
+                        log_f = seen.sum() / n_moves
                     halving_sweeps.append(n_sweeps)
                     halving_log_f.append(log_f)
                     bar.set_postfix(log_f=log_f)
 
-    if log_f > log_f_fin:
+    if log_f > log_f_fin and not in_one_over_t:
         warnings.warn(f"stopped after {max_sweeps} sweeps with log f = {log_f}, above "
                       f"log_f_fin = {log_f_fin}", stacklevel=2)
+    if not halving_sweeps or halving_sweeps[-1] != n_sweeps:
+        halving_sweeps.append(n_sweeps)
+        halving_log_f.append(log_f)
 
     seen |= hist > 0
     ln_g[seen] -= ln_g[seen].min()
