@@ -141,6 +141,24 @@ def test_metropolis_mean_energy_matches_enumeration():
     )
 
 
+def test_annealing_matches_enumeration():
+    """Annealing down the three-rung ladder gives the exact <E> on every rung, within 4
+    blocking standard errors."""
+    shells, mdl, rng, species, energy = ising_flip_model()
+    energies = all_energies(shells)
+
+    run = callers.annealing(species, energy, rng, mdl, BETA_R, N_BURN,
+                            N_BLOCKS * BLOCK_LENGTH, progress=False)
+
+    for r, beta in enumerate(BETA_R):
+        on_rung = run.loc[run["rung"] == r, "energy"].to_numpy()
+        mc_mean, std_error = blocked_mean(on_rung)
+        exact = exact_mean_energy(energies, beta)
+        assert abs(mc_mean - exact) < 4 * std_error, (
+            f"rung {r}: exact {exact:.4f}, annealing {mc_mean:.4f} +- {std_error:.4f}"
+        )
+
+
 # Tempering on a three-rung ladder
 #
 # With g_r = -ln Z(beta_r) the joint distribution of configuration and rung is
@@ -283,3 +301,38 @@ def test_wang_landau_matches_enumeration():
     # Both are fixed only up to a constant: compare relative to the lowest level.
     estimate, exact = ln_g[occupied] - ln_g[0], exact[occupied] - exact[0]
     assert np.allclose(estimate, exact, atol=0.1), f"estimated {estimate}, exact {exact}"
+
+
+def test_wang_landau_sampler_matches_enumeration():
+    """With the exact ln g, each level gets an equal share of the samples, and reweighting
+    by exp(-beta E + ln g) gives the exact <E>, both within 4 blocking standard errors."""
+    beta = 0.4
+    shells, mdl, rng, species, energy = ising_flip_model()
+    energies = all_energies(shells)
+    levels, counts = np.unique(energies, return_counts=True)
+    e_min, bin_width = levels[0], np.diff(levels).min()
+    n_bins = int(np.rint((levels[-1] - e_min) / bin_width)) + 1
+    ln_g = np.full(n_bins, -np.inf)
+    ln_g[np.round((levels - e_min) / bin_width).astype(int)] = np.log(counts)
+
+    run = callers.wang_landau_sampler(
+        species, energy, rng, mdl, e_min, bin_width, n_bins, ln_g=ln_g, n_burn=N_BURN,
+        n_samples=N_BLOCKS * BLOCK_LENGTH, progress=False
+    )
+    samples = run["energy"].to_numpy()
+
+    for level in levels:
+        fraction, std_error = blocked_mean((samples == level).astype(float))
+        assert abs(fraction - 1 / len(levels)) < 4 * std_error, (
+            f"E = {level}: visited {fraction:.3f} +- {std_error:.3f} of the time"
+        )
+
+    # Reweight within each block: <E> = sum(w E) / sum(w), w = exp(-beta E + ln g).
+    log_w = -beta * samples + run["ln_g"].to_numpy()
+    w = np.exp(log_w - log_w.max()).reshape(N_BLOCKS, BLOCK_LENGTH)
+    block_means = (w * samples.reshape(N_BLOCKS, BLOCK_LENGTH)).sum(axis=1) / w.sum(axis=1)
+    mc_mean, std_error = block_means.mean(), block_means.std(ddof=1) / np.sqrt(N_BLOCKS)
+    exact = exact_mean_energy(energies, beta)
+    assert abs(mc_mean - exact) < 4 * std_error, (
+        f"exact {exact:.4f}, reweighted {mc_mean:.4f} +- {std_error:.4f}"
+    )

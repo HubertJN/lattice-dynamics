@@ -1,9 +1,11 @@
 """Run loops that call the sweeps in `latdyn.sweeps` and collect their results.
 
-metropolis        Metropolis trajectory at one beta, one sample per sweep
-tempering         simulated-tempering trajectory, one sample per step
-lifted_tempering  lifted simulated-tempering trajectory, one sample per step
-wang_landau       density of states by Wang-Landau, halving log f until it reaches log_f_fin
+metropolis           Metropolis trajectory at one beta, one sample per sweep
+annealing            Metropolis down a ladder of betas, hottest first, one sample per sweep
+tempering            simulated-tempering trajectory, one sample per step
+lifted_tempering     lifted simulated-tempering trajectory, one sample per step
+wang_landau          density of states by Wang-Landau, halving log f to log_f_fin
+wang_landau_sampler  flat-histogram trajectory with ln g fixed, one sample per sweep
 
 The trajectories are DataFrames with an `energy` column and one column per entry of
 `observables`, a dict of name -> function(species) -> number evaluated at each sample.
@@ -47,6 +49,31 @@ def metropolis(species, energy, rng, model, beta, n_burn, n_samples, observables
             _record(columns, i - n_burn, energy, species, observables)
 
     return pd.DataFrame(columns)
+
+
+def annealing(species, energy, rng, model, beta_r, n_burn, n_samples, observables=None,
+              progress=True):
+    """Return a simulated-annealing trajectory: Metropolis at each beta of `beta_r` in turn,
+    hottest (smallest beta) first, carrying the configuration from one to the next.
+
+    Each beta gets n_burn sweeps then n_samples samples, one per sweep. `rung` is the index
+    into beta_r the sample was taken at. `species` is changed in place.
+    """
+    observables = observables or {}
+    order = np.argsort(beta_r)
+    columns = _sample_columns(len(order) * n_samples, observables)
+    rung = np.empty(len(order) * n_samples, dtype=np.int64)
+
+    t = 0
+    for r in tqdm(order, disable=not progress):
+        for i in range(n_burn + n_samples):
+            energy, _ = sweeps.metropolis(species, beta_r[r], energy, rng, model)
+            if i >= n_burn:
+                _record(columns, t, energy, species, observables)
+                rung[t] = r
+                t += 1
+
+    return pd.DataFrame(columns | {"rung": rung})
 
 
 def tempering(species, energy, rng, model, beta_r, g_r, n_burn, n_samples, rate=10, r0=None,
@@ -157,3 +184,38 @@ def wang_landau(species, energy, rng, model, e_min, bin_width, n_bins, log_f0=1.
     ln_g[seen] -= ln_g[seen].min()
     ln_g[~seen] = -np.inf
     return ln_g, np.array(halving_sweeps), np.array(halving_log_f)
+
+
+def wang_landau_sampler(species, energy, rng, model, e_min, bin_width, n_bins, ln_g=None,
+                        n_burn=1000, n_samples=10000, log_f_fin=1e-5, flat=0.8,
+                        check_every=100, observables=None, progress=True):
+    """Return a flat-histogram (multicanonical) trajectory, one sample per sweep.
+
+    Wang-Landau sweeps with ln_g held fixed, so every energy is visited about equally
+    often. If `ln_g` is None it is first estimated by `wang_landau` on a copy of `species`,
+    with the same rng, log_f_fin, flat and check_every. Bins with ln_g = -inf are never
+    entered. A configuration is sampled with probability proportional to 1 / g(E), so the
+    `ln_g` column holds ln g at each sample's energy, and a Boltzmann average at any beta
+    is the average weighted by exp(-beta E + ln_g). `species` is changed in place.
+    """
+    if ln_g is None:
+        ln_g, _, _ = wang_landau(
+            species.copy(), energy, rng, model, e_min, bin_width, n_bins,
+            log_f_fin=log_f_fin, flat=flat, check_every=check_every, progress=progress
+        )
+    # A move into a bin with ln_g = +inf has acceptance exp(-inf) = 0: unvisited bins
+    # stay unvisited. With -inf the walker would enter them and never leave.
+    fixed_ln_g = np.where(np.isfinite(ln_g), ln_g, np.inf)
+    hist = np.zeros(n_bins, dtype=np.int64)
+    observables = observables or {}
+    columns = _sample_columns(n_samples, observables)
+
+    for i in tqdm(range(n_burn + n_samples), disable=not progress):
+        energy, _ = sweeps.wang_landau(
+            species, energy, rng, model, fixed_ln_g, hist, 0.0, e_min, bin_width
+        )
+        if i >= n_burn:
+            _record(columns, i - n_burn, energy, species, observables)
+
+    bins = np.floor((columns["energy"] - e_min) / bin_width + 0.5).astype(np.int64)
+    return pd.DataFrame(columns | {"ln_g": ln_g[bins]})
