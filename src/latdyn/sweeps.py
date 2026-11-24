@@ -1,6 +1,7 @@
 """Sweep algorithms over a `latdyn.model.Model`. A sweep is N proposed moves.
 
 metropolis              accept each move with probability min(1, exp(-beta dE))
+wang_landau             accept each move with probability min(1, g(E) / g(E')), updating g
 reversible_tempering    Metropolis sweeps with moves along a ladder of temperatures
 nonreversible_tempering the same with a direction variable that breaks detailed balance
 rung_attempts           numba kernel for the lifted rung moves at a fixed configuration
@@ -49,6 +50,70 @@ def metropolis_kernel(species, neighbours, shell_of_column, V, beta, sites, u, l
                     n_accepted += 1
             delta_total += dE
     return delta_total, n_accepted
+
+
+def wang_landau(species, energy, rng, model, ln_g, hist, log_f, e_min, bin_width):
+    """Run one Wang-Landau sweep on `species` in place; return (new_energy, n_accepted).
+
+    A move from energy E to E' is accepted with probability min(1, g(E) / g(E')), and
+    rejected if E' falls outside the bins. After every move, accepted or not, the bin of
+    the current energy has ln_g raised by log_f and hist raised by 1; both are changed in
+    place. Bin b is centred on e_min + b * bin_width.
+
+    Wang and Landau, Phys. Rev. Lett. 86, 2050 (2001).
+    """
+    if model.n_sites != species.shape[0]:
+        raise ValueError(
+            f"model was built for {model.n_sites} sites but species has {species.shape[0]}"
+        )
+    if len(ln_g) != len(hist):
+        raise ValueError(f"ln_g has {len(ln_g)} bins but hist has {len(hist)}")
+    if bin_width <= 0:
+        raise ValueError(f"bin_width must be positive, got {bin_width}")
+    b = int(np.floor((energy - e_min) / bin_width + 0.5))
+    if not 0 <= b < len(ln_g):
+        raise ValueError(f"energy {energy} is outside the {len(ln_g)} bins from e_min {e_min}")
+
+    n = species.shape[0]
+    sites = rng.integers(0, n, size=n)
+    u = rng.random(n)
+    log_u = np.log(rng.random(n))
+    return wang_landau_kernel(
+        species, model.neighbours, model.shell_of_column, model.V, energy, ln_g, hist,
+        log_f, e_min, bin_width, sites, u, log_u,
+        model.move, model.move_neighbours, model.delta_fn, model.n_species, model.is_flip
+    )
+
+
+@njit(cache=True)
+def wang_landau_kernel(species, neighbours, shell_of_column, V, energy, ln_g, hist, log_f,
+                       e_min, bin_width, sites, u, log_u,
+                       move, move_neighbours, delta_fn, n_species, is_flip):
+    """Propose and test one Wang-Landau move per entry of `sites`; return
+    (energy, accepted)."""
+    n_bins = ln_g.shape[0]
+    b = int(np.floor((energy - e_min) / bin_width + 0.5))
+    n_accepted = 0
+    for k in range(sites.shape[0]):
+        i, x = move(species, move_neighbours, sites[k], u[k], n_species)
+        dE = delta_fn(species, neighbours, shell_of_column, V, i, x)
+        b_new = int(np.floor((energy + dE - e_min) / bin_width + 0.5))
+        if 0 <= b_new < n_bins and log_u[k] < ln_g[b] - ln_g[b_new]:
+            if is_flip:
+                species[i] = x
+                n_accepted += 1
+            else:
+                tmp = species[i]
+                species[i] = species[x]
+                species[x] = tmp
+                if species[i] != species[x]:
+                    n_accepted += 1
+            energy += dE
+            b = b_new
+        # Update the bin the walker is in now, whether the move was accepted or not.
+        ln_g[b] += log_f
+        hist[b] += 1
+    return energy, n_accepted
 
 
 def reversible_tempering(species, energy, rng, model, r, beta_r, g_r, rate=1):
