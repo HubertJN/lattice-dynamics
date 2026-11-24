@@ -36,17 +36,11 @@ def wl_convergence(species, energy, rng, model, beta_r, delta, log_f0=1.0, log_f
                    max_steps=10**8):
     """Estimate g_r by Wang-Landau feedback on lifted tempering.
 
-    Returns (g_r, steps, log_f, g_history). Starts from g_r = 0 and runs
-    nonreversible_tempering steps of `rate` sweeps and `n_attempts` rung moves. Every rung
-    reached by a move has its g_r lowered by log f. When every rung has more than
-    `min_visits` visits and the histogram is flat (smallest entry above `flat` times the
-    mean), the histogram is reset and log f halves. Stops when log f falls below log_f_fin
-    or after max_steps steps. A record of the step, log f and g_r is kept every
-    `record_every` steps and at every step with a halving. All g_r are shifted so g_0 = 0.
-    `species` is changed in place.
+    Returns (g_r, steps, log_f, g_history), recorded every `record_every` steps and at each
+    halving. Each rung reached lowers its g_r by log f; log f halves when the visit
+    histogram is flat. Stops at log_f_fin or max_steps. `species` is changed in place.
 
-    Nishikawa and Hukushima, arXiv:2610.08598, except that g_r is held fixed during a
-    step's rung moves and updated for all of them afterwards.
+    Nishikawa and Hukushima, arXiv:2610.08598.
     """
     R = len(beta_r)
     g_r = np.zeros(R)
