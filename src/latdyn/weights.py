@@ -33,7 +33,7 @@ def thermo_integrator(beta_r, energies, rung):
 
 def wl_convergence(species, energy, rng, model, beta_r, delta, log_f0=1.0, log_f_fin=1e-5,
                    flat=0.8, min_visits=32, rate=1, n_attempts=1, record_every=1000, r=None,
-                   max_steps=10**8, one_over_t=False):
+                   max_steps=10**8, one_over_t=False, all_visited=False):
     """Estimate g_r by Wang-Landau feedback on lifted tempering.
 
     Returns (g_r, steps, log_f, g_history), recorded every `record_every` steps, at each
@@ -45,6 +45,10 @@ def wl_convergence(species, energy, rng, model, beta_r, delta, log_f0=1.0, log_f
     far, it is set to R / t after every move and the histogram is no longer checked. The
     error then keeps falling instead of freezing, and the cost is fixed: R / log_f_fin
     moves, or max_steps.
+
+    With `all_visited`, log f halves as soon as every rung has been visited since the last
+    halving (Belardinelli and Pereyra's rule) instead of at a flat histogram; `flat` and
+    `min_visits` are then ignored.
 
     Nishikawa and Hukushima, arXiv:2610.08598; 1/t: Belardinelli and Pereyra, J. Chem.
     Phys. 127, 184105 (2007).
@@ -76,7 +80,12 @@ def wl_convergence(species, energy, rng, model, beta_r, delta, log_f0=1.0, log_f
 
             if in_one_over_t:
                 log_f = R / n_moves
-            elif min(visits) > min_visits and min(visits) / (visits.sum() / R) > flat:
+                continue
+            if all_visited:
+                ready = min(visits) > 0
+            else:
+                ready = min(visits) > min_visits and min(visits) / (visits.sum() / R) > flat
+            if ready:
                 visits[:] = 0
                 log_f /= 2.0
                 g_r -= max(g_r)

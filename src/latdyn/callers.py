@@ -141,7 +141,7 @@ def lifted_tempering(species, energy, rng, model, beta_r, g_r=None, n_burn=1000,
 
 def wang_landau(species, energy, rng, model, e_min, bin_width, n_bins, log_f0=1.0,
                 log_f_fin=1e-5, flat=0.8, check_every=100, max_sweeps=10**8, progress=True,
-                one_over_t=False):
+                one_over_t=False, all_visited=False):
     """Estimate ln g(E), the log density of states, by Wang-Landau.
 
     Returns (ln_g, sweeps, log_f): ln_g on bins centred on e_min + b * bin_width, and the
@@ -156,6 +156,11 @@ def wang_landau(species, energy, rng, model, e_min, bin_width, n_bins, log_f0=1.
     far and N_E the number of bins visited, it is set to N_E / t after every sweep and the
     histogram is no longer checked. The error then keeps falling instead of freezing, and
     the cost is fixed: N_E / log_f_fin moves, or max_sweeps without a warning.
+
+    With `all_visited`, the check every `check_every` sweeps instead halves log f when every
+    bin known at the previous check has been visited since the last halving (Belardinelli
+    and Pereyra's rule); `flat` is then ignored. Bins found during an interval must be
+    revisited after the next halving, so the first halving needs at least two checks.
 
     Wang and Landau, Phys. Rev. Lett. 86, 2050 (2001); 1/t: Belardinelli and Pereyra,
     J. Chem. Phys. 127, 184105 (2007).
@@ -184,8 +189,13 @@ def wang_landau(species, energy, rng, model, e_min, bin_width, n_bins, log_f0=1.
                 if n_sweeps % check_every == 0:
                     bar.set_postfix(log_f=log_f)
             elif n_sweeps % check_every == 0:
-                seen |= hist > 0
-                if hist[seen].min() > flat * hist[seen].mean():
+                if all_visited:
+                    ready = seen.any() and hist[seen].min() > 0
+                    seen |= hist > 0
+                else:
+                    seen |= hist > 0
+                    ready = hist[seen].min() > flat * hist[seen].mean()
+                if ready:
                     hist[:] = 0
                     log_f /= 2.0
                     if one_over_t and log_f < seen.sum() / n_moves:
