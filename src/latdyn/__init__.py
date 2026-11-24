@@ -8,8 +8,8 @@ hamiltonian  pair-interaction energy and swap energy changes
 model        geometry, pair energies and swap or flip dynamics, with checks they fit
 sweeps       sweep algorithms over a Model: metropolis, Wang-Landau, reversible and
              nonreversible tempering
-callers      run loops over the sweeps: Metropolis and tempering trajectories, Wang-Landau
-             density of states
+callers      run loops over the sweeps: Metropolis, annealing, tempering and Wang-Landau
+             trajectories, Wang-Landau density of states
 weights      estimators of the tempering weights g_r: thermodynamic integration, Wang-Landau
 observables  per-site energy
 analysis     autocorrelation and integrated autocorrelation time
