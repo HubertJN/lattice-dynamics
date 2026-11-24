@@ -49,17 +49,18 @@ def metropolis(species, energy, rng, model, beta, n_burn, n_samples, observables
     return pd.DataFrame(columns)
 
 
-def tempering(species, energy, rng, model, beta_r, g_r, n_burn, n_samples, rate=10,
+def tempering(species, energy, rng, model, beta_r, g_r, n_burn, n_samples, rate=10, r0=None,
               observables=None, progress=True):
     """Return a simulated-tempering trajectory, one sample per step of `rate` sweeps.
 
     `rung` is the rung the step's sweeps ran at, so each sample belongs to that beta. The
-    run starts on a random rung. `species` is changed in place.
+    run starts on rung `r0`, or the coldest rung (largest beta) if it is None. `species`
+    is changed in place.
     """
     observables = observables or {}
     columns = _sample_columns(n_samples, observables)
     rung = np.empty(n_samples, dtype=np.int64)
-    r = int(rng.integers(len(beta_r)))
+    r = int(np.argmax(beta_r)) if r0 is None else r0
 
     for i in tqdm(range(n_burn + n_samples), disable=not progress):
         r_swept = r
@@ -81,9 +82,9 @@ def lifted_tempering(species, energy, rng, model, beta_r, g_r=None, n_burn=1000,
     """Return a lifted (nonreversible) simulated-tempering trajectory, one sample per step.
 
     `rung` and `epsilon` are the rung and direction the step's sweeps ran with. The run
-    starts on rung `r0`, or a random rung if it is None. If `g_r` is None it is first
-    estimated by `weights.wl_convergence` on a copy of `species`, with the same rng, delta,
-    rate and n_attempts. `species` is changed in place.
+    starts on rung `r0`, or the coldest rung (largest beta) if it is None. If `g_r` is None
+    it is first estimated by `weights.wl_convergence` on a copy of `species`, with the same
+    rng, delta, rate and n_attempts. `species` is changed in place.
     """
     if g_r is None:
         g_r, _, _, _ = weights.wl_convergence(
@@ -94,7 +95,7 @@ def lifted_tempering(species, energy, rng, model, beta_r, g_r=None, n_burn=1000,
     columns = _sample_columns(n_samples, observables)
     rung = np.empty(n_samples, dtype=np.int64)
     epsilon = np.empty(n_samples, dtype=np.int64)
-    r = int(rng.integers(len(beta_r))) if r0 is None else r0
+    r = int(np.argmax(beta_r)) if r0 is None else r0
     eps = int(rng.choice([-1, 1]))
 
     for i in tqdm(range(n_burn + n_samples), disable=not progress):
