@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from latdyn import hamiltonian, lattice, model, sweeps, weights
+from latdyn import callers, hamiltonian, lattice, model, sweeps, weights
 
 # Ising model: species 0 is spin -1 and species 1 is spin +1. The energy
 # E = -J sum_<ij> s_i s_j becomes a single-shell pair-energy matrix V[0, a, b] = -J s_a s_b.
@@ -32,6 +32,31 @@ def test_swaps_conserve_composition_and_energy(move):
 
     for _ in range(100):
         energy, _ = sweeps.metropolis(species, 0.5, energy, rng, mdl)
+
+        assert species.sum() == n_up
+        recomputed = hamiltonian.total_energy(
+            species, shells.table, shells.shell_of_column, V_ISING
+        )
+        assert np.isclose(energy, recomputed)
+
+
+@pytest.mark.parametrize("move", list(SWAP_MOVES))
+def test_wang_landau_conserves_composition_and_energy(move):
+    """Wang-Landau swaps conserve composition, and the running energy matches a recompute."""
+    shells = lattice.shell_neighbours_3d((4, 4, 4), 1, "cubic")
+    mdl = model.Model("swap", SWAP_MOVES[move], V_ISING, shells)
+
+    rng = np.random.default_rng(0)
+    species = np.zeros(4 * 4 * 4, dtype=np.int8)
+    species[: species.size // 2] = 1
+    rng.shuffle(species)
+    n_up = species.sum()
+    energy = hamiltonian.total_energy(species, shells.table, shells.shell_of_column, V_ISING)
+
+    # Unit bins from -192 to 192 cover every energy of 192 bonds with |J| = 1.
+    ln_g, hist = np.zeros(385), np.zeros(385, dtype=np.int64)
+    for _ in range(100):
+        energy, _ = sweeps.wang_landau(species, energy, rng, mdl, ln_g, hist, 1.0, -192.0, 1.0)
 
         assert species.sum() == n_up
         recomputed = hamiltonian.total_energy(
@@ -216,3 +241,45 @@ def test_thermo_integrator_converges_to_enumeration(sampler):
         g_r = weights.thermo_integrator(BETA_R, np.concatenate(samples), np.concatenate(rungs))
 
     assert np.allclose(g_r, exact, atol=0.1), f"estimated {g_r}, exact {exact}"
+
+
+def test_wl_convergence_converges_to_enumeration():
+    """From g_r = 0, Wang-Landau on lifted tempering converges to the exact weights. With
+    min_visits = 32 the error stops falling near 0.1 on three rungs; 1000 gives ~0.02."""
+    shells, mdl, rng, species, energy = ising_flip_model()
+    energies = all_energies(shells)
+    exact = np.array([-log_partition_function(energies, beta) for beta in BETA_R])
+    exact -= exact[0]
+
+    g_r, _, _, _ = weights.wl_convergence(species, energy, rng, mdl, BETA_R, 1.0,
+                                          min_visits=1000)
+
+    assert np.allclose(g_r, exact, atol=0.1), f"estimated {g_r}, exact {exact}"
+
+
+# Density of states
+
+
+def test_wang_landau_matches_enumeration():
+    """Wang-Landau finds exactly the occupied energy levels, and ln g on them matches the
+    exact count of states within 0.1."""
+    shells, mdl, rng, species, energy = ising_flip_model()
+    energies = all_energies(shells)
+    levels, counts = np.unique(energies, return_counts=True)
+    e_min, bin_width = levels[0], np.diff(levels).min()
+    n_bins = int(np.rint((levels[-1] - e_min) / bin_width)) + 1
+
+    # Long stages: with short ones the error stops falling with log f, near 0.15 here.
+    ln_g, _, _ = callers.wang_landau(
+        species, energy, rng, mdl, e_min, bin_width, n_bins, log_f_fin=1e-4, flat=0.9,
+        check_every=10_000, progress=False
+    )
+
+    exact = np.full(n_bins, -np.inf)
+    exact[np.round((levels - e_min) / bin_width).astype(int)] = np.log(counts)
+    occupied = np.isfinite(exact)
+    assert np.array_equal(np.isfinite(ln_g), occupied)
+
+    # Both are fixed only up to a constant: compare relative to the lowest level.
+    estimate, exact = ln_g[occupied] - ln_g[0], exact[occupied] - exact[0]
+    assert np.allclose(estimate, exact, atol=0.1), f"estimated {estimate}, exact {exact}"
