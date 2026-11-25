@@ -7,6 +7,8 @@ nonreversible_tempering the same with a direction variable that breaks detailed 
 rung_attempts           numba kernel for the lifted rung moves at a fixed configuration
 """
 
+import functools
+
 import numpy as np
 from numba import njit
 
@@ -21,37 +23,49 @@ def metropolis(species, beta, energy, rng, model):
     n = species.shape[0]
     sites = rng.integers(0, n, size=n)
     u = rng.random(n)
-    log_u = np.log(rng.random(n))
-    delta_total, n_accepted = metropolis_kernel(
+    log_u = -rng.standard_exponential(n)  # ln u for uniform u, drawn directly
+    delta_total, n_accepted = metropolis_kernel(model)(
         species, model.neighbours, model.shell_of_column, model.V, beta, sites, u, log_u,
-        model.move, model.move_neighbours, model.delta_fn, model.n_species, model.is_flip
+        model.move_neighbours, model.n_species
     )
     return energy + delta_total, n_accepted
 
 
-# No cache: the move and delta_fn arguments are functions, whose cached versions never
-# match in a new process, so every process would add another entry to the cache index.
-@njit
-def metropolis_kernel(species, neighbours, shell_of_column, V, beta, sites, u, log_u,
-                      move, move_neighbours, delta_fn, n_species, is_flip):
-    """Propose and test one move per entry of `sites`; return (total dE, accepted)."""
-    delta_total = 0.0
-    n_accepted = 0
-    for k in range(sites.shape[0]):
-        i, x = move(species, move_neighbours, sites[k], u[k], n_species)
-        dE = delta_fn(species, neighbours, shell_of_column, V, i, x)
-        if log_u[k] < -beta * dE:
-            if is_flip:
-                species[i] = x
-                n_accepted += 1
-            else:
-                tmp = species[i]
-                species[i] = species[x]
-                species[x] = tmp
-                if species[i] != species[x]:
+# The kernels are built once per (move, delta_fn, is_flip) with those fixed at compile
+# time, rather than taking them as arguments: numba then inlines them, and a call costs
+# about 0.5 us instead of 5 us, which dominates small systems. Kernels built in a function
+# can't use numba's disk cache, so each process compiles them once.
+
+def metropolis_kernel(model):
+    """Return the Metropolis kernel for the model's proposal and energy change."""
+    return _metropolis_kernel(model.move, model.delta_fn, model.is_flip)
+
+
+@functools.cache
+def _metropolis_kernel(move, delta_fn, is_flip):
+    @njit
+    def kernel(species, neighbours, shell_of_column, V, beta, sites, u, log_u,
+               move_neighbours, n_species):
+        """Propose and test one move per entry of `sites`; return (total dE, accepted)."""
+        delta_total = 0.0
+        n_accepted = 0
+        for k in range(sites.shape[0]):
+            i, x = move(species, move_neighbours, sites[k], u[k], n_species)
+            dE = delta_fn(species, neighbours, shell_of_column, V, i, x)
+            if log_u[k] < -beta * dE:
+                if is_flip:
+                    species[i] = x
                     n_accepted += 1
-            delta_total += dE
-    return delta_total, n_accepted
+                else:
+                    tmp = species[i]
+                    species[i] = species[x]
+                    species[x] = tmp
+                    if species[i] != species[x]:
+                        n_accepted += 1
+                delta_total += dE
+        return delta_total, n_accepted
+
+    return kernel
 
 
 def wang_landau(species, energy, rng, model, ln_g, hist, log_f, e_min, bin_width):
@@ -79,44 +93,50 @@ def wang_landau(species, energy, rng, model, ln_g, hist, log_f, e_min, bin_width
     n = species.shape[0]
     sites = rng.integers(0, n, size=n)
     u = rng.random(n)
-    log_u = np.log(rng.random(n))
-    return wang_landau_kernel(
+    log_u = -rng.standard_exponential(n)  # ln u for uniform u, drawn directly
+    return wang_landau_kernel(model)(
         species, model.neighbours, model.shell_of_column, model.V, energy, ln_g, hist,
-        log_f, e_min, bin_width, sites, u, log_u,
-        model.move, model.move_neighbours, model.delta_fn, model.n_species, model.is_flip
+        log_f, e_min, bin_width, sites, u, log_u, model.move_neighbours, model.n_species
     )
 
 
-# No cache, as for metropolis_kernel.
-@njit
-def wang_landau_kernel(species, neighbours, shell_of_column, V, energy, ln_g, hist, log_f,
-                       e_min, bin_width, sites, u, log_u,
-                       move, move_neighbours, delta_fn, n_species, is_flip):
-    """Propose and test one Wang-Landau move per entry of `sites`; return
-    (energy, accepted)."""
-    n_bins = ln_g.shape[0]
-    b = int(np.floor((energy - e_min) / bin_width + 0.5))
-    n_accepted = 0
-    for k in range(sites.shape[0]):
-        i, x = move(species, move_neighbours, sites[k], u[k], n_species)
-        dE = delta_fn(species, neighbours, shell_of_column, V, i, x)
-        b_new = int(np.floor((energy + dE - e_min) / bin_width + 0.5))
-        if 0 <= b_new < n_bins and log_u[k] < ln_g[b] - ln_g[b_new]:
-            if is_flip:
-                species[i] = x
-                n_accepted += 1
-            else:
-                tmp = species[i]
-                species[i] = species[x]
-                species[x] = tmp
-                if species[i] != species[x]:
+def wang_landau_kernel(model):
+    """Return the Wang-Landau kernel for the model's proposal and energy change."""
+    return _wang_landau_kernel(model.move, model.delta_fn, model.is_flip)
+
+
+@functools.cache
+def _wang_landau_kernel(move, delta_fn, is_flip):
+    @njit
+    def kernel(species, neighbours, shell_of_column, V, energy, ln_g, hist, log_f, e_min,
+               bin_width, sites, u, log_u, move_neighbours, n_species):
+        """Propose and test one Wang-Landau move per entry of `sites`; return
+        (energy, accepted)."""
+        n_bins = ln_g.shape[0]
+        b = int(np.floor((energy - e_min) / bin_width + 0.5))
+        n_accepted = 0
+        for k in range(sites.shape[0]):
+            i, x = move(species, move_neighbours, sites[k], u[k], n_species)
+            dE = delta_fn(species, neighbours, shell_of_column, V, i, x)
+            b_new = int(np.floor((energy + dE - e_min) / bin_width + 0.5))
+            if 0 <= b_new < n_bins and log_u[k] < ln_g[b] - ln_g[b_new]:
+                if is_flip:
+                    species[i] = x
                     n_accepted += 1
-            energy += dE
-            b = b_new
-        # Update the bin the walker is in now, whether the move was accepted or not.
-        ln_g[b] += log_f
-        hist[b] += 1
-    return energy, n_accepted
+                else:
+                    tmp = species[i]
+                    species[i] = species[x]
+                    species[x] = tmp
+                    if species[i] != species[x]:
+                        n_accepted += 1
+                energy += dE
+                b = b_new
+            # Update the bin the walker is in now, whether the move was accepted or not.
+            ln_g[b] += log_f
+            hist[b] += 1
+        return energy, n_accepted
+
+    return kernel
 
 
 def reversible_tempering(species, energy, rng, model, r, beta_r, g_r, rate=1):
@@ -149,11 +169,11 @@ def reversible_tempering(species, energy, rng, model, r, beta_r, g_r, rate=1):
         n = species.shape[0]
         sites = rng.integers(0, n, size=n)
         u = rng.random(n)
-        log_u = np.log(rng.random(n))
-        delta_total, n_accepted = metropolis_kernel(
-                species, model.neighbours, model.shell_of_column, model.V, beta_r[r], sites, u, log_u,
-                model.move, model.move_neighbours, model.delta_fn, model.n_species, model.is_flip
-            )
+        log_u = -rng.standard_exponential(n)  # ln u for uniform u, drawn directly
+        delta_total, n_accepted = metropolis_kernel(model)(
+            species, model.neighbours, model.shell_of_column, model.V, beta_r[r], sites, u,
+            log_u, model.move_neighbours, model.n_species
+        )
         energy += delta_total
         energies[i] = energy
         accepted[i] = n_accepted
@@ -221,17 +241,17 @@ def nonreversible_tempering(species, energy, rng, model, r, eps, beta_r, g_r, de
         n = species.shape[0]
         sites = rng.integers(0, n, size=n)
         u = rng.random(n)
-        log_u = np.log(rng.random(n))
-        delta_total, n_accepted = metropolis_kernel(
-                species, model.neighbours, model.shell_of_column, model.V, beta_r[r], sites, u, log_u,
-                model.move, model.move_neighbours, model.delta_fn, model.n_species, model.is_flip
-            )
+        log_u = -rng.standard_exponential(n)  # ln u for uniform u, drawn directly
+        delta_total, n_accepted = metropolis_kernel(model)(
+            species, model.neighbours, model.shell_of_column, model.V, beta_r[r], sites, u,
+            log_u, model.move_neighbours, model.n_species
+        )
         energy += delta_total
         energies[i] = energy
         accepted[i] = n_accepted
 
     u_select = rng.random(n_attempts)
-    log_u_acc = np.log(rng.random(n_attempts))
+    log_u_acc = -rng.standard_exponential(n_attempts)  # ln u, as above
     u_flip = rng.random(n_attempts)
     r, eps, rungs = rung_attempts(
         r, eps, energy, np.asarray(beta_r, dtype=float), np.asarray(g_r, dtype=float), delta,
