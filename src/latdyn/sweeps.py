@@ -12,6 +12,10 @@ import functools
 import numpy as np
 from numba import njit
 
+# Largest number of moves passed to a kernel at once; the random numbers for a block take
+# 24 bytes per move, so about 25 MB.
+MOVES_PER_CALL = 2**20
+
 
 def metropolis(species, beta, energy, rng, model):
     """Run one Metropolis sweep on `species` in place; return (new_energy, n_accepted)."""
@@ -68,13 +72,19 @@ def _metropolis_kernel(move, delta_fn, is_flip):
     return kernel
 
 
-def wang_landau(species, energy, rng, model, ln_g, hist, log_f, e_min, bin_width):
-    """Run one Wang-Landau sweep on `species` in place; return (new_energy, n_accepted).
+def wang_landau(species, energy, rng, model, ln_g, hist, log_f, e_min, bin_width,
+                n_sweeps=1):
+    """Run n_sweeps Wang-Landau sweeps on `species` in place; return (new_energy,
+    n_accepted).
 
     A move from energy E to E' is accepted with probability min(1, g(E) / g(E')), and
     rejected if E' falls outside the bins. After every move, accepted or not, the bin of
     the current energy has ln_g raised by log_f and hist raised by 1; both are changed in
     place. Bin b is centred on e_min + b * bin_width.
+
+    Several sweeps in one call skip the per-sweep checks and random-number calls, which
+    matters for small systems. The moves go to the kernel in blocks of at most
+    MOVES_PER_CALL, to bound the memory of the random numbers.
 
     Wang and Landau, Phys. Rev. Lett. 86, 2050 (2001).
     """
@@ -90,14 +100,25 @@ def wang_landau(species, energy, rng, model, ln_g, hist, log_f, e_min, bin_width
     if not 0 <= b < len(ln_g):
         raise ValueError(f"energy {energy} is outside the {len(ln_g)} bins from e_min {e_min}")
 
+    if n_sweeps < 1:
+        raise ValueError(f"n_sweeps must be at least 1, got {n_sweeps}")
+
     n = species.shape[0]
-    sites = rng.integers(0, n, size=n)
-    u = rng.random(n)
-    log_u = -rng.standard_exponential(n)  # ln u for uniform u, drawn directly
-    return wang_landau_kernel(model)(
-        species, model.neighbours, model.shell_of_column, model.V, energy, ln_g, hist,
-        log_f, e_min, bin_width, sites, u, log_u, model.move_neighbours, model.n_species
-    )
+    kernel = wang_landau_kernel(model)
+    n_accepted = 0
+    remaining = n_sweeps * n
+    while remaining > 0:
+        k = min(remaining, MOVES_PER_CALL)
+        sites = rng.integers(0, n, size=k)
+        u = rng.random(k)
+        log_u = -rng.standard_exponential(k)  # ln u for uniform u, drawn directly
+        energy, accepted = kernel(
+            species, model.neighbours, model.shell_of_column, model.V, energy, ln_g, hist,
+            log_f, e_min, bin_width, sites, u, log_u, model.move_neighbours, model.n_species
+        )
+        n_accepted += accepted
+        remaining -= k
+    return energy, n_accepted
 
 
 def wang_landau_kernel(model):

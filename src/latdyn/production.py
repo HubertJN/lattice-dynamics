@@ -58,9 +58,8 @@ def _wang_landau_chunk(species, energy, rng, ln_g, log_f, e_low, width, n_sweeps
     """Run n_sweeps Wang-Landau sweeps on this walker's copy of ln_g; return the walker's
     state and its visit histogram."""
     hist = np.zeros(len(ln_g), dtype=np.int64)
-    for _ in range(n_sweeps):
-        energy, _ = sweeps.wang_landau(species, energy, rng, _MODEL, ln_g, hist, log_f,
-                                       e_low, width)
+    energy, _ = sweeps.wang_landau(species, energy, rng, _MODEL, ln_g, hist, log_f, e_low,
+                                   width, n_sweeps=n_sweeps)
     return species, energy, rng, hist
 
 
