@@ -10,6 +10,8 @@ sweeps       sweep algorithms over a Model: metropolis, Wang-Landau, reversible 
              nonreversible tempering
 callers      run loops over the sweeps: Metropolis, annealing, tempering and Wang-Landau
              trajectories, Wang-Landau density of states
+production   production Wang-Landau with parallel walkers sharing statistics: annealing
+             pre-stage, bin width, density of states and flat-histogram samples
 weights      estimators of the tempering weights g_r: thermodynamic integration, Wang-Landau
 observables  per-site energy
 analysis     autocorrelation and integrated autocorrelation time
