@@ -174,7 +174,7 @@ def wang_landau(species, energy, rng, model, e_min, bin_width, n_bins, log_f0=1.
 
     halving_sweeps, halving_log_f = [], []
     n_sweeps = 0
-    with tqdm(disable=not progress, postfix={"log_f": log_f}) as bar:
+    with tqdm(total=max_sweeps, disable=not progress, postfix={"log_f": log_f}) as bar:
         while log_f > log_f_fin and n_sweeps < max_sweeps:
             energy, _ = sweeps.wang_landau(
                 species, energy, rng, model, ln_g, hist, log_f, e_min, bin_width

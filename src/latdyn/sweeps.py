@@ -29,7 +29,9 @@ def metropolis(species, beta, energy, rng, model):
     return energy + delta_total, n_accepted
 
 
-@njit(cache=True)
+# No cache: the move and delta_fn arguments are functions, whose cached versions never
+# match in a new process, so every process would add another entry to the cache index.
+@njit
 def metropolis_kernel(species, neighbours, shell_of_column, V, beta, sites, u, log_u,
                       move, move_neighbours, delta_fn, n_species, is_flip):
     """Propose and test one move per entry of `sites`; return (total dE, accepted)."""
@@ -85,7 +87,8 @@ def wang_landau(species, energy, rng, model, ln_g, hist, log_f, e_min, bin_width
     )
 
 
-@njit(cache=True)
+# No cache, as for metropolis_kernel.
+@njit
 def wang_landau_kernel(species, neighbours, shell_of_column, V, energy, ln_g, hist, log_f,
                        e_min, bin_width, sites, u, log_u,
                        move, move_neighbours, delta_fn, n_species, is_flip):
