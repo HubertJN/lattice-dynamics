@@ -81,6 +81,11 @@ class Model:
 
         if delta_fn is None:
             delta_fn = DEFAULT_DELTA[kind]
+            # Without self-images (a box large enough for its shells) flips can skip the
+            # check for them.
+            sites = np.arange(shell_table.table.shape[0])[:, None]
+            if kind == "flip" and not np.any(shell_table.table == sites):
+                delta_fn = hamiltonian.delta_energy_flip_no_self
         elif not hasattr(delta_fn, "py_func"):
             raise ValueError("delta_fn must be a numba @njit function")
 
